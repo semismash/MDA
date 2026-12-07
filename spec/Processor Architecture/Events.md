@@ -66,13 +66,14 @@ Events are changes in the hardware state that can be observed in the CPU. They d
 |`000`|OFF|-|Never (watcher disabled)|
 |`001`|LOW|Live|The pin is low|
 |`010`|HIGH|Live|The pin is high|
-|`011`|-|-|Reserved, a `cfg` with this mode is a bad `cfg`|
+|`011`|QEDGE|Sticky|Either edge of the pin occurs while the clock-in pin of the owning thread is high (qualified edge, see below)|
 |`100`|OFF|-|Never (watcher disabled)|
 |`101`|POS|Sticky|A rising edge occurs|
 |`110`|NEG|Sticky|A falling edge occurs|
 |`111`|ANY|Sticky|Either a rising or a falling edge occurs|
 
-- The top bit of the mode selects level or edge, and the lower two bits are independent enables (low and high in the level group, rising and falling in the edge group). `ANY` is therefore just both edge enables set, with no special case.
+- The top bit of the mode selects level or edge, and the lower two bits are independent enables (low and high in the level group, rising and falling in the edge group). `ANY` is therefore just both edge enables set, with no special case. Mode `011` would set both level enables, which makes a level that is always true, so it is used for the qualified edge instead.
+- **Qualified edge (mode `011`)** - The event bit is set when the pin has an edge (rising or falling, detected as above) in the same cycle in which the clock-in pin of the owning thread's engine is high (decision N22). Both pins pass through the same synchronizer, so they are compared at the same instant and there is no race between them. The main use is I2C: with SCL as the clock-in pin, an edge of SDA while SCL is high is a START (falling) or a STOP (rising), and a data edge, which only occurs while SCL is low, is ignored. Software tells START and STOP apart with one `rpin` level read of SDA, as SCL stays high for at least 0.6 us at 400 kHz. A sleeping `waitev` on the event replaces the polling of a software I2C slave. If the thread has no clock-in pin configured, the watcher never fires.
 - The event bits of all the pins a thread owns are ORed into that thread's `PE` flag. To find out which pin fired, software reads the event bits using `rpin` (see [`I-O_Interface.md`](I-O%20Interface.md)).
 - Configuring a watcher (or transferring the pin) clears its event bit, so edges that occurred before arming it are never seen.
 - The detection latency is fixed - 2 synchronizer cycles + 1 detection cycle, followed by the 0-2 cycles it takes for the thread's next slot.
@@ -85,15 +86,15 @@ Events are changes in the hardware state that can be observed in the CPU. They d
 - `waitev rs1, mode` puts the thread to sleep until the flags selected by the mask in `rs1` meet a condition. The thread still occupies its slot (executing nothing), hence other threads are never stalled.
 - The mask uses the same flag numbering as `jof` and `joc`, and only its low 16 bits (one per flag slot) are checked, the upper bits are ignored and the spare flags read as 0. The condition is chosen by two independent fields, and gives exactly the same four conditions as `joc` -
 
-|Fields|Condition|`joc` mode|
+|Fields|Condition|`joc` keyword|
 |---|---|---|
-|ALL + SET|All selected flags are set|`00`|
-|ANY + SET|Any selected flag is set|`01`|
-|ALL + CLEAR|No selected flag is set|`10`|
-|ANY + CLEAR|Not all selected flags are set|`11`|
+|ALL + SET|All selected flags are set|`@all`|
+|ANY + SET|Any selected flag is set|`@any`|
+|ALL + CLEAR|No selected flag is set|`@none`|
+|ANY + CLEAR|Not all selected flags are set|`@notall`|
 
 - A third field, CONSUME, clears the sticky event flags in the mask (that were set at wake up) when the thread wakes. Only `MSG_N`, `MSG_P` and `TMR` can be consumed. The ALU flags, `ERR`, `OVR` and the status and live flags are never affected (`ERR` and `OVR` are cleared using `flg`).
-- (TENTATIVE) A 4-bit field is kept reserved for an optional post-event delay of 0-15 cycles, to wake up a precise number of cycles after the event. It must be zero for now.
+- **Post-event delay** - A 4-bit field (instruction bits 15:13 and 9, bit 15 is the most significant) delays the wake up by 0 to 15 cycles after the event, so the thread can resume a precise number of cycles after it (decision N23). A delay of 0 is the plain `waitev`. (TENTATIVE) The thread resumes at the first slot at or after the cycle in which the condition was first met plus the delay, so the wake up time stays a pure function of the event time and the delay. If the condition already holds when `waitev` starts, the delay counts from the start of that slot. The reference cycle is to be confirmed by the reference model and the RTL. The delay does not remove the 0-2 cycle rounding to the thread's slot, but only one rounding applies, instead of one at the wake up and another at a following `dl`.
 - `waitev` does not look at edges, it checks the flag levels as they were at the start of the thread's slot. Edges are turned into sticky flags by the watchers beforehand.
 - Rules -
     - If the condition is already true, `waitev` takes one slot and falls through. A sticky event that arrived earlier is therefore never missed. To wait for a new event, clear the flag first.
@@ -151,7 +152,7 @@ cfg    #TMR, r0             ; disarm
 |---|---|---|---|
 |Misaligned access|`lw` or `sw` on an address that is not word aligned|Store suppressed, load returns 0|`000`|
 |Out-of-bounds access|Any data memory access outside of the memory|Store suppressed, load returns 0|`001`|
-|Bad `cfg`|Reserved target, pin number above 23, pin not owned by the thread, role the pin cannot do, reserved bits or a reserved owner code set in the value, watcher mode `011`, divisor of 0, engine write while the engine is busy (except abort)|No effect|`010`|
+|Bad `cfg`|Reserved target, pin number above 23, pin not owned by the thread, role the pin cannot do, reserved bits or a reserved owner code set in the value, divisor of 0, engine write while the engine is busy (except abort)|No effect|`010`|
 |Bad pin access|`wpin` on a pin that is not owned or not in direct mode, `rpin` event modes on a pin that is not owned, `rpin` on an output-only pin|No effect, reads return 0|`011`|
 |Bad engine launch|`inp` or `outp` with no engine pins configured, or while the engine is busy|No effect|`100`|
 |Bad `waitev`|Empty mask|Falls through|`101`|
@@ -172,7 +173,7 @@ lli r1, WATCH_P3_NEG        ; watcher config - pin 3, mode NEG
 cfg #WATCH, r1              ; arm the watcher (also clears its event bit)
 lli r2, PE_MASK             ; mask for the PE flag
 waitev r2, @any, @set       ; sleep until a pin event
-rpin r4, #0, @pend_clr      ; read which pins fired, and clear them
+rpin r4, @pend_clr          ; read which pins fired, and clear them
 dl 12                       ; wait until the middle of the bit
 rpin r3, #3, @level         ; sample the bit
 ```

@@ -109,6 +109,7 @@ package mda_pkg;
     localparam BrType BR_JNL  = 3'd3;                       // PC + 1 + offset, no link
     localparam BrType BR_JOF  = 3'd4;                       // conditional on one flag
     localparam BrType BR_JOC  = 3'd5;                       // conditional on a flag mask
+    localparam BrType BR_JOZ  = 3'd6;                       // conditional on rs1 being zero (invert bit selects not-zero), no flags read or changed
 
     // Memory operation.
     typedef logic [1:0] MemOp;
@@ -203,14 +204,19 @@ package mda_pkg;
     localparam int PINCFG_OD       = 13;
     localparam int PINCFG_IDLE     = 14;
     localparam int PINCFG_OWNER_HI = 16, PINCFG_OWNER_LO = 15;
+    localparam int PINCFG_INVERT   = 17;                    // per-pin output invert (decision N26). Order of invert and open-drain is TENTATIVE
     // cfg #WATCH value: [4:0] pin and [7:5] watcher mode, at the same positions as above.
     // cfg #ENG_DIV value: [15:0] divisor, nonzero.
 
-    // cfg #ENG_CTL bit positions. Bits [4:3] are reserved for streaming and
-    // line-coding extensions and are decoded as must-be-zero.
+    // cfg #ENG_CTL bit positions. Bits [6:3] are reserved for streaming and
+    // line-coding extensions and are decoded as must-be-zero until the hardware exists.
     localparam int ENGCTL_MSB_FIRST = 0;                    // 0: LSB first
     localparam int ENGCTL_DUPLEX    = 1;
     localparam int ENGCTL_CPHA      = 2;
+    localparam int ENGCTL_CONT      = 3;                    // continuous mode, shadow ISR/OSR (decision N25)
+    localparam int ENGCTL_MANCHESTER = 4;                   // Manchester coding (decision N27)
+    localparam int ENGCTL_NRZI      = 5;                    // NRZI coding. Position TENTATIVE
+    localparam int ENGCTL_STUFF     = 6;                    // bit stuffing, built only if tier C is confirmed. Position TENTATIVE
 
     // Hardware loader. All values are provisional.
     localparam logic [15:0] LDR_CMD_WRITE_I = 16'hA55A;
@@ -219,11 +225,12 @@ package mda_pkg;
     localparam logic [15:0] LDR_CMD_ENTRY1  = 16'h3CC3;
     localparam logic [15:0] LDR_CMD_ENTRY2  = 16'h9696;
     localparam logic [15:0] LDR_CMD_GO      = 16'h6969;
+    // Standard SPI slave physical layer (decision N21): SCLK #0, MOSI #1, CS_N #2 (active low, the constant keeps its old name), error #8.
     localparam int LDR_PIN_CLK = 0, LDR_PIN_DATA = 1, LDR_PIN_EN = 2, LDR_PIN_ERR = 8;
 
     // Build-variant defaults. Top-level modules expose these as parameters so
     // that a build can override them without editing this package.
-    localparam int SAMPLE_COMP_DEFAULT = 0;                 // 0 or 2: delay of engine sample strobes, in cycles
+    localparam int SAMPLE_COMP_DEFAULT = 2;                 // 0 or 2: delay of engine sample strobes, in cycles (decision N15: 2, divider-paced modes only)
     localparam int PIN_INVERT_DEFAULT  = 0;                 // 1: per-pin output-invert stage
     localparam int ENG_GAPLESS_DEFAULT = 0;                 // 1: shadow ISR/OSR and continuous-run mode
 

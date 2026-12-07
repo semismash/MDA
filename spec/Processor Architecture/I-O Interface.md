@@ -33,6 +33,7 @@ Given below is the I/O interface design for MDA. Anything that is not final is m
 |New owner|Keep, next or previous thread| Transfers ownership, relative to the owner (see above)                                                                                      |
 |Output source|Off, direct, engine data, engine clock| What drives the pin. `direct` means `wpin`                                                                                                  |
 |Input roles|Engine data-in, engine clock-in, gate| What the pin feeds. A pin can have an input role and an output source together (e.g. I2C SDA)                                               |
+|Output invert|On or off| Inverts the value driven onto the pin, so that two pins fed from the same source form a complementary pair (decision N26). The order of the inversion and the open-drain release is to be fixed in the RTL (TENTATIVE) |
 |Open-drain|On or off| When on, driving 1 releases the pin instead of driving it high (for I2C)                                                                    |
 |Watcher mode|`000`-`111`| Pin event detection, see [`Events.md`](Events.md)                                                                                           |
 |Idle level|0 or 1| What the pin drives from the engine while no transfer is running (e.g. high for UART TX). For the clock output pin it is the clock polarity |
@@ -57,7 +58,7 @@ Given below is the I/O interface design for MDA. Anything that is not final is m
     - `pull` shifts the ISR right by the amount, and `push` shifts left. `pull` clears `ISR_RDY`, and `push` clears `OSR_EMPTY`.
 - **Shift engines** - Each thread has one shift engine (TENTATIVE, see below). `inp #count` and `outp #count` start a transfer of `count` bits (1 to 32) instead of moving a single bit per instruction. The pins the engine uses are configured beforehand using `cfg`, so the instructions only carry a count.
     - The engine samples (`inp`) or drives (`outp`) one bit every DIV clock cycles. It runs on the raw clock, independent of the thread's slot, so the bit timing is cycle-exact. Only the start of a transfer is aligned to the thread's slot, by a fixed delay.
-    - The first sample of an input transfer happens DIV cycles after the launch. This is fixed, there is no configurable offset. For a UART receiver, launching at the middle of the start bit puts the first sample in the middle of the first data bit.
+    - The first sample of an input transfer happens DIV cycles after the launch. This is fixed, there is no configurable offset. For a UART receiver, launching at the middle of the start bit puts the first sample in the middle of the first data bit. In the divider-paced modes (no clock-in role), the sample strobe and the completion of the transfer are delayed by the 2 cycles of the input synchronizer, so that the bit sampled is the value that was on the pad at the nominal instant, and the completion flag is set 2 cycles later (decision N15). In the modes paced by a clock-in pin, the clock and the data pass through the same synchronizer and stay aligned, so no compensation is applied. The delay is a build parameter of the engine (`SAMPLE_COMP`, 0 or 2 cycles), set to 2.
     - The instruction returns immediately, and the thread can do other work. When the transfer finishes, `ISR_RDY` (`inp`) or `OSR_EMPTY` (`outp`) is set. Completion means the end of the `n`-th bit period, not the moment of the last sample.
     - Pacing comes from the pin roles. With no clock-in role the engine is paced by the divider (UART, SPI master). With a clock-in role, it is paced by that pin (SPI slave, I2C slave).
     - In duplex mode, either `inp` or `outp` starts one transfer that shifts both registers, and completion sets both flags.
@@ -69,9 +70,10 @@ Given below is the I/O interface design for MDA. Anything that is not final is m
     - The engine can be stopped at any time using the abort target of `cfg`, e.g. when an SPI slave sees chip select rise in the middle of a frame.
     - DIV is a 16-bit per-thread divisor, set using `cfg`. Putting the divisor in the `inp` and `outp` instructions directly was considered, but there is no room for it.
     - With the engine, the per-bit instruction budget of a protocol disappears for shifting, the budget becomes the number of instructions between word transfers.
-    - (TENTATIVE) There is a gap of about 2-3 slots between consecutive words, as the thread has to `pull` or `push` and relaunch. Continuous streams are therefore sent as frames of up to 32 bits per engine run. A shadow register would remove the gap, at an area cost.
+    - There is a gap of about 4 to 8 slots between consecutive words (measured at 11 to 13 cycles between UART frames and 23 cycles between SPI bytes), as the thread has to `pull` or `push` and relaunch. Continuous streams are therefore sent as frames of up to 32 bits per engine run. A shadow ISR/OSR with a continuous-run mode (`ENG_CTL[3]`) removes the gap (decision N25). It adds about 192 flops, is built after the basic engine simulates, and is dropped if Stage B is not simulating by the decision gate.
     - (TENTATIVE) There is only one engine per thread, for both directions. A full duplex UART (receiving and sending at independent timing) therefore needs two threads. A second engine per thread would remove this, at an area cost.
 - **Clock output** - A pin whose output source is `engine clock` is toggled by the engine, so a whole word can be clocked out with no software involvement (e.g. SPI). The polarity is the idle level of the clock pin, and the phase comes from the engine configuration. (TENTATIVE) Its area cost is to be confirmed with synthesis, it is the first feature to cut if area gets tight.
+- **Line coding** - (TENTATIVE, built after the shadow ISR/OSR, decision N27) The engine can encode the transmitted bits itself, selected by `ENG_CTL`. Manchester: each bit becomes two half-bits, the data XOR the half-bit clock, so DIV is the half-bit time. NRZI: a transition for a 0 and no transition for a 1 (the USB convention). Bit stuffing (a 0 inserted after six consecutive 1s) is built only if tier C is confirmed at the decision gate. Stuffing makes the transfer length depend on the data, which is still deterministic, but `count` then counts data bits and the receive side has to remove the stuffed bits. None of these includes CRC generation or receive-side clock recovery.
 - **Open-drain** - For I2C, a pin with open-drain on only ever pulls low or releases. A pin that is released can still be read, so the thread can see another device holding the line (clock stretching).
 - **Configuration** - `cfg #target, rs1` writes configuration to the issuing thread's own pins, engine or timer, with the value in `rs1`. It takes effect at the thread's next slot. It never touches another thread's resources.
 
@@ -80,7 +82,7 @@ Given below is the I/O interface design for MDA. Anything that is not final is m
 |`PIN`|Pin, new owner, output source, input roles, open-drain, idle level, watcher mode| Full configuration of an owned pin. Clears the pin's event bit                             |
 |`WATCH`|Pin, watcher mode| Watcher only, on an owned pin. Clears the event bit, so it is the cheap way to re-arm      |
 |`ENG_DIV`|16-bit divisor| Sets the sample interval or clock-out half-period. The engine must be idle                 |
-|`ENG_CTL`|Bit order, duplex, clock phase| Sets the engine mode. The engine must be idle                                              |
+|`ENG_CTL`|Bit order, duplex, clock phase, streaming and line coding| Sets the engine mode. The engine must be idle                                              |
 |`ENG_ABORT`|Ignored| Stops the engine, discards partial input, sets no completion flag, and marks the OSR empty |
 |`TMR`|32-bit count (0 disarms)| Starts or disarms the timer. Clears `TMR` (see [`Events.md`](Events.md))                   |
 
@@ -88,14 +90,30 @@ Given below is the I/O interface design for MDA. Anything that is not final is m
 
 |Target|Bits|
 |---|---|
-|`PIN`|`[4:0]` pin, `[7:5]` watcher mode, `[9:8]` output source (`00` off, `01` direct, `10` engine data, `11` engine clock), `[10]` data-in role, `[11]` clock-in role, `[12]` gate role, `[13]` open-drain, `[14]` idle level, `[16:15]` owner (`00` keep, `01` next thread, `10` previous thread, `11` reserved)|
+|`PIN`|`[4:0]` pin, `[7:5]` watcher mode, `[9:8]` output source (`00` off, `01` direct, `10` engine data, `11` engine clock), `[10]` data-in role, `[11]` clock-in role, `[12]` gate role, `[13]` open-drain, `[14]` idle level, `[16:15]` owner (`00` keep, `01` next thread, `10` previous thread, `11` reserved), `[17]` output invert|
 |`WATCH`|`[4:0]` pin, `[7:5]` watcher mode|
 |`ENG_DIV`|`[15:0]` divisor|
-|`ENG_CTL`|`[0]` bit order (0 is LSB first), `[1]` duplex, `[2]` clock phase|
+|`ENG_CTL`|`[0]` bit order (0 is LSB first), `[1]` duplex, `[2]` clock phase, `[3]` continuous mode (shadow ISR/OSR), `[4]` Manchester coding, `[5]` NRZI coding (position TENTATIVE), `[6]` bit stuffing (position TENTATIVE, built only if tier C is confirmed). Bits `[6:3]` must be 0 until the hardware for them exists, otherwise the `cfg` is a bad `cfg`|
 |`ENG_ABORT`|Ignored|
 |`TMR`|`[31:0]` count|
 
 - `cfg` changes how the hardware behaves, never what it reports, with two exceptions. Re-arming something clears its own flag (so events from before arming are never seen), and `ENG_ABORT` and `TMR` start or stop something instead of just configuring it.
 - A faulting `cfg` has no effect, and sets `ERR` with cause `10` (see [`Events.md`](Events.md)).
 - **Shared pins** - Two threads can never drive the same pin, as a pin has exactly one owner and a static output source. A thread that wants a pin owned by another thread has to ask the owner to transfer it, e.g. by using a doorbell and shared memory.
-- **Firmware loading** - (TENTATIVE) A small hardware loader (see [`Core Components.md`](Core%20Components.md)) uses a few fixed pins while the threads are held in reset. After loading, those pins are normal pins, owned by their default owners.
+- **Firmware loading** - A small hardware loader (see [`Core Components.md`](Core%20Components.md)) uses four fixed pins while the threads are held: SCLK, MOSI and CS_N on `#0` to `#2` (inputs, so they pass through the shared synchronizers) and an error output on `#8`. It is a plain SPI slave (mode 0, MSB first, CS_N active low), decision N21. After loading, those pins are normal pins, owned by their default owners, and anything wired to them sees the loader traffic while the load runs.
+- **Timing and behaviour assumptions (A1 to A12)** - The points below are where the specification was silent when the cycle-level model was written. They are documented here as the intended behaviour (decision N16), and each is to be confirmed or changed by the reference model and the RTL. A change is recorded in the decision log.
+
+|#|Assumption|Why it matters|
+|---|---|---|
+|A1|An instruction executed at cycle t affects the pins and launches the engine at cycle t+1|The fixed delay between an instruction and its effect on the pins. The UART receiver alignment depends on it|
+|A2|The level read by `rpin` is the pad value 2 cycles earlier. A watcher event is visible 3 cycles after the pad edge|Gives the 6-8 cycle wake up|
+|A3|`dl N` resumes at the first slot at or after N cycles, and never sooner than the next slot|Delays of 0 to 2 cycles take one slot|
+|A4|Superseded by decision N15: in the divider-paced modes the engine delays its sample strobe by 2 cycles|See the shift engine section|
+|A5|Master clock phase 1: data changes on the leading edge and is sampled on the trailing edge|Not exercised by firmware yet. The behaviour of the `ENG_CTL` phase bit is still to be defined|
+|A6|Slave mode: the idle-level bit of the clock-in pin is the clock polarity. Only phase 0 is modelled, I2C (polarity 1, phase 1) is not|Needed before any engine-based I2C slave|
+|A7|If the gate deasserts during a transfer, the engine ignores clock edges until `ENG_ABORT`|Firmware has to abort explicitly|
+|A8|A pin driven directly starts at its idle level|Otherwise a chip select glitches low between `cfg` and the first `wpin`|
+|A9|A slave transfer completes at the n-th trailing edge, detected 2 cycles late, with the flag visible a cycle later|Completion timing of the slave modes|
+|A10|The ISR is cleared at `inp` launch, and the OSR is shifted by the engine|Defines what `pull` and `push` see|
+|A11|`uo` pins cannot be tri-stated, so an engine-driven MISO on a `uo` pin drives while CS is high|Shared SPI buses (an engine-driven `uio` pin whose output enable follows the gate would change this)|
+|A12|`rpin` with the level mode works on a `uio` pin that is driven open-drain|I2C needs it|

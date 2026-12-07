@@ -63,7 +63,7 @@ def expected_imm(word,sel_name,rs1,sfx8,d):
 def branch_offset_ref(word,isa=isa):
     """Reference for the PC offset that mda_branch_unit must produce (pc_offset, 10 bits, two's complement) for a legal jump word."""
     d=isa.decode(word)
-    if not d['legal'] or d['name'] not in ('jmp','jnl','jof','jof_inv','joc_any','joc_all','jrg'): return None
+    if not d['legal'] or d['name'] not in ('jmp','jnl','jof','jof_inv','joc_any','joc_all','joz','jrg'): return None
     return d['fields'].get('offset',d['fields'].get('imm')) & 0x3FF
 def run_all(dec_path=None,imm_path=None,quiet=False,sample=None):
     C=package_consts(PK,IP)

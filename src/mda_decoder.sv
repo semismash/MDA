@@ -206,6 +206,9 @@ module mda_decoder #(
                         br_type = BR_JOC;
                         br_joc_all = 1'b1;
                     end
+                    FN_RX_JOZ: begin    // jumps when the whole of rs1 is zero (the invert bit, instr[15], selects not-zero). Reads and changes no flags
+                        br_type = BR_JOZ;
+                    end
                     FN_RX_PUSH: begin
                         sp_valid = 1'b1;
                         sp_op = SP_PUSH;
@@ -222,8 +225,7 @@ module mda_decoder #(
                     end
                     FN_RX_WAITEV: begin
                         sp_valid = 1'b1;
-                        sp_op = SP_WAITEV;
-                        if ((instr & RSV_WAITEV) != 16'h0000) illegal = 1'b1;
+                        sp_op = SP_WAITEV;  // no reserved bits: bits 15:13 and 9 are the post-event delay (decision N23)
                     end
                     FN_RX_CFG: begin
                         sp_valid = 1'b1;

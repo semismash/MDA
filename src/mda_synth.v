@@ -2,7 +2,7 @@
 // sv2v version: sv2v v0.0.13
 // defines: MDA_SRAM_MACRO
 // sources: 26 files from rtl.f
-// sources-sha256: 4a64d6b983e2f7b0261248e29c26510892dcb40154bfb4beeaa5c0aa968c8274
+// sources-sha256: 20f08da9a555995491996e667caf6f7c31165f570dd45640fcbc95a83ce5e1fd
 
 module mda_sync (
 	clk,
@@ -704,6 +704,7 @@ module mda_branch_unit (
 	localparam JOF_MASK_START_BIT = 15;
 	localparam JOF_MASK_END_BIT = 12;
 	localparam JOC_INV_BIT = 15;
+	localparam JOZ_INV_BIT = 15;
 	localparam JMP_OFFSET_START_BIT = 12;
 	localparam JMP_OFFSET_END_BIT = 5;
 	localparam JNL_OFFSET_START_BIT = 15;
@@ -725,6 +726,7 @@ module mda_branch_unit (
 	reg cond_all;
 	reg cond_inv;
 	wire hit;
+	wire joz_hit;
 	localparam [2:0] mda_pkg_BR_JRG = 3'd2;
 	assign is_jrg = br_type == mda_pkg_BR_JRG;
 	localparam [2:0] mda_pkg_BR_JOC = 3'd5;
@@ -750,6 +752,7 @@ module mda_branch_unit (
 				;
 		endcase
 	end
+	assign joz_hit = ~(|rs1_data) ^ instr[JOZ_INV_BIT];
 	mda_cond u_cond(
 		.flags(flags),
 		.mask(cond_mask),
@@ -759,6 +762,7 @@ module mda_branch_unit (
 	);
 	localparam [2:0] mda_pkg_BR_JMP = 3'd1;
 	localparam [2:0] mda_pkg_BR_JNL = 3'd3;
+	localparam [2:0] mda_pkg_BR_JOZ = 3'd6;
 	always @(*) begin
 		if (_sv2v_0)
 			;
@@ -770,6 +774,7 @@ module mda_branch_unit (
 				mda_pkg_BR_JRG: taken = 1'b1;
 				mda_pkg_BR_JOF: taken = hit;
 				mda_pkg_BR_JOC: taken = hit;
+				mda_pkg_BR_JOZ: taken = joz_hit;
 				default: taken = 1'b0;
 			endcase
 	end
@@ -783,7 +788,7 @@ module mda_branch_unit (
 			mda_pkg_BR_JMP: pc_offset = {{2 {instr[JMP_OFFSET_START_BIT]}}, instr[JMP_OFFSET_START_BIT:JMP_OFFSET_END_BIT]};
 			mda_pkg_BR_JNL: pc_offset = instr[JNL_OFFSET_START_BIT:JNL_OFFSET_END_BIT];
 			mda_pkg_BR_JOF: pc_offset = {{4 {instr[JOF_OFFSET_START_BIT]}}, instr[JOF_OFFSET_START_BIT:JOF_OFFSET_END_BIT]};
-			mda_pkg_BR_JOC: pc_offset = {{4 {instr[JOC_OFFSET_HI_START_BIT]}}, instr[JOC_OFFSET_HI_START_BIT:JOC_OFFSET_HI_END_BIT], instr[JOC_OFFSET_LO_START_BIT:JOC_OFFSET_LO_END_BIT]};
+			mda_pkg_BR_JOC, mda_pkg_BR_JOZ: pc_offset = {{4 {instr[JOC_OFFSET_HI_START_BIT]}}, instr[JOC_OFFSET_HI_START_BIT:JOC_OFFSET_HI_END_BIT], instr[JOC_OFFSET_LO_START_BIT:JOC_OFFSET_LO_END_BIT]};
 			mda_pkg_BR_JRG: pc_offset = {{5 {instr[JRG_OFFSET_START_BIT]}}, instr[JRG_OFFSET_START_BIT:JRG_OFFSET_END_BIT]};
 			default: pc_offset = 1'sb0;
 		endcase
@@ -889,6 +894,7 @@ module mda_decoder (
 	localparam [2:0] mda_isa_pkg_FN_RX_DLRG = 3'd4;
 	localparam [2:0] mda_isa_pkg_FN_RX_JOC_ALL = 3'd2;
 	localparam [2:0] mda_isa_pkg_FN_RX_JOC_ANY = 3'd0;
+	localparam [2:0] mda_isa_pkg_FN_RX_JOZ = 3'd5;
 	localparam [2:0] mda_isa_pkg_FN_RX_PUSH = 3'd1;
 	localparam [2:0] mda_isa_pkg_FN_RX_WAITEV = 3'd6;
 	localparam [2:0] mda_isa_pkg_FN_RX_WPIN = 3'd3;
@@ -908,7 +914,6 @@ module mda_decoder (
 	localparam [15:0] mda_isa_pkg_RSV_OUTP = 16'hf800;
 	localparam [15:0] mda_isa_pkg_RSV_PULL = 16'h1c00;
 	localparam [15:0] mda_isa_pkg_RSV_PUSH = 16'hc000;
-	localparam [15:0] mda_isa_pkg_RSV_WAITEV = 16'he200;
 	localparam [15:0] mda_isa_pkg_RSV_WPIN = 16'hc000;
 	localparam [2:0] mda_pkg_ALU_ADD = 3'd0;
 	localparam [2:0] mda_pkg_ALU_AND = 3'd6;
@@ -922,6 +927,7 @@ module mda_decoder (
 	localparam [2:0] mda_pkg_BR_JNL = 3'd3;
 	localparam [2:0] mda_pkg_BR_JOC = 3'd5;
 	localparam [2:0] mda_pkg_BR_JOF = 3'd4;
+	localparam [2:0] mda_pkg_BR_JOZ = 3'd6;
 	localparam [2:0] mda_pkg_BR_JRG = 3'd2;
 	localparam [2:0] mda_pkg_BR_NONE = 3'd0;
 	localparam [3:0] mda_pkg_IMM_LBI = 4'd7;
@@ -1109,6 +1115,7 @@ module mda_decoder (
 						br_type = mda_pkg_BR_JOC;
 						br_joc_all = 1'b1;
 					end
+					mda_isa_pkg_FN_RX_JOZ: br_type = mda_pkg_BR_JOZ;
 					mda_isa_pkg_FN_RX_PUSH: begin
 						sp_valid = 1'b1;
 						sp_op = mda_pkg_SP_PUSH;
@@ -1128,8 +1135,6 @@ module mda_decoder (
 					mda_isa_pkg_FN_RX_WAITEV: begin
 						sp_valid = 1'b1;
 						sp_op = mda_pkg_SP_WAITEV;
-						if ((instr & mda_isa_pkg_RSV_WAITEV) != 16'h0000)
-							illegal = 1'b1;
 					end
 					mda_isa_pkg_FN_RX_CFG: begin
 						sp_valid = 1'b1;

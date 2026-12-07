@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """MDA assembler (checker subset) for the protocol evaluation.
 
-Implements the 35 instructions plus the pseudo-instructions used by the firmware, label
+Implements the 36 instructions plus the pseudo-instructions used by the firmware, label
 resolution in halfword units (lli = 2), immediate range checks from Assembly.md, and simple
 .equ / .entryN / .data support. It does not emit binary. It exists to (a) reject firmware that
 breaks the ISA ranges and (b) feed the cycle-level simulator with exact slot costs.
@@ -33,7 +33,7 @@ RANGES = {
     'addi': (-8, 7), 'xori': (-8, 7), 'shli': (0, 15), 'shri': (0, 15),
     'lbi': (0, 255), 'lui': (0, 255), 'lli': (0, (1 << 24) - 1),
     'lb': (0, 31), 'sb': (0, 31), 'lw': (0, 31), 'sw': (0, 31),
-    'jrg': (-16, 15), 'jmp': (-128, 127), 'jof': (-32, 31), 'joc': (-32, 31), 'jnl': (-512, 511),
+    'jrg': (-16, 15), 'jmp': (-128, 127), 'jof': (-32, 31), 'joc': (-32, 31), 'joz': (-32, 31), 'jnl': (-512, 511),
     'pull': (0, 31), 'push': (0, 31), 'inp': (1, 32), 'outp': (1, 32), 'dl': (0, 1023), 'dlrg': (0, 127),
 }
 
@@ -215,6 +215,12 @@ def assemble(text, name='<src>'):
             if mode not in ('all', 'any', 'none', 'notall'):
                 err(ln, 'bad joc mode')
             emit(ln, txt, op='joc', rs1=R(0), mode=mode, target=ops[2])
+        elif mn == 'joz':   # joz rs1, [@inv | @noinv,] label: jumps if the whole of rs1 is zero (@inv: not zero). No flags read or changed
+            inv = '@inv' in ops
+            o = [x for x in ops if x not in ('@inv', '@noinv')]
+            if len(o) != 2:
+                err(ln, 'joz takes: rs1, [@inv|@noinv,] label')
+            emit(ln, txt, op='joz', rs1=reg(o[0], ln), inv=inv, target=o[1])
         elif mn in ('lb', 'lw'):
             off, rs = mem(ops[1])
             emit(ln, txt, op=mn, rd=R(0), rs1=rs, imm=off)
@@ -241,6 +247,8 @@ def assemble(text, name='<src>'):
             emit(ln, txt, op='dlrg', rs1=R(0), imm=ops[1])
         elif mn == 'waitev':
             kw = [x.lstrip('@') for x in ops[1:]]
+            if any(k.isdigit() for k in kw):   # the post-event delay (decision N23) is Stage B behaviour that the evaluation simulator does not model
+                err(ln, 'waitev delay is not modelled by the evaluation simulator')
             emit(ln, txt, op='waitev', rs1=R(0), all_='all' in kw, clear='clear' in kw, consume='consume' in kw)
         elif mn == 'cfg':
             t = ops[0].lstrip('#')

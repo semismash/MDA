@@ -177,6 +177,8 @@ def encode_instruction(isa, ins):
         name = 'joc_all' if mode in ('all', 'notall') else 'joc_any'
         inv = 1 if mode in ('notall', 'none') else 0
         return [isa.encode(name, rs1=g('rs1'), inv=inv, offset=g('off'))]
+    if op == 'joz':
+        return [isa.encode('joz', rs1=g('rs1'), inv=int(g('inv')), offset=g('off'))]
     if op in ('lb', 'lw'):
         return [isa.encode(op, rd=g('rd'), rs1=g('rs1'), offset=g('imm'))]
     if op in ('sb', 'sw'):
@@ -200,7 +202,7 @@ def encode_instruction(isa, ins):
     if op == 'dlrg':
         return [isa.encode('dlrg', rs1=g('rs1'), imm=g('imm'))]
     if op == 'waitev':
-        return [isa.encode('waitev', rs1=g('rs1'), all=int(g('all_')), clear=int(g('clear')), consume=int(g('consume')))]
+        return [isa.encode('waitev', rs1=g('rs1'), all=int(g('all_')), clear=int(g('clear')), consume=int(g('consume')), delay=g('delay') or 0)]
     if op == 'cfg':
         return [isa.encode('cfg', rs1=g('rs1'), target=g('target_id'))]
     if op == 'flg':

@@ -1,5 +1,5 @@
 {
- "sha256": "a2def3e3217f9752127b3d0ca6bf16de9e2834c423f82046f4864a82389ed783",
+ "sha256": "1d0a869ee88a09a306c490103e75c4a4494aa4a0e53b7741cf8b5b5cf0ee80f9",
  "types": {
   "RR": {
    "opcode": 0,
@@ -54,8 +54,8 @@
      10
     ],
     "wb": [
-     5,
-     5
+     6,
+     6
     ]
    },
    "unused_funct": []
@@ -113,9 +113,7 @@
      10
     ]
    },
-   "unused_funct": [
-    5
-   ]
+   "unused_funct": []
   },
   "DI-L": {
    "opcode": 6,
@@ -228,7 +226,7 @@
     "C"
    ],
    "c_rule": "shift_out",
-   "note": "rs2 is the shift amount (low 5 bits). A shift by 0 leaves C unchanged",
+   "note": "logical shift left by n = rs2[4:0]. For n = 1 to 31, C = rs1[32-n] (the last bit shifted out through the MSB). A shift by 0 leaves C unchanged, Z and N still follow the result",
    "funct_bits": [
     5,
     3
@@ -258,7 +256,7 @@
     "C"
    ],
    "c_rule": "shift_out",
-   "note": "logical shift right. A shift by 0 leaves C unchanged",
+   "note": "logical shift right by n = rs2[4:0]. For n = 1 to 31, C = rs1[n-1] (the last bit shifted out through the LSB). A shift by 0 leaves C unchanged, Z and N still follow the result",
    "funct_bits": [
     5,
     3
@@ -286,8 +284,7 @@
     "Z",
     "N"
    ],
-   "flag_rule": "cmp",
-   "note": "unsigned. rd = 1 if rs1 < rs2. N = less, Z = equal, otherwise both 0",
+   "note": "unsigned three-way compare: rd = 1 if rs1 > rs2, -1 (0xFFFFFFFF) if rs1 < rs2, 0 if equal. Z and N follow from the result like any other ALU operation (N = less, Z = equal, both 0 if greater)",
    "funct_bits": [
     5,
     3
@@ -315,8 +312,7 @@
     "Z",
     "N"
    ],
-   "flag_rule": "cmp",
-   "note": "signed compare, same flag rules as cmp",
+   "note": "signed three-way compare, same result and flag rules as cmp",
    "funct_bits": [
     5,
     3
@@ -409,7 +405,11 @@
      "bits": [
       [
        9,
-       6
+       7
+      ],
+      [
+       5,
+       5
       ]
      ],
      "width": 4,
@@ -453,7 +453,11 @@
      "bits": [
       [
        9,
-       6
+       7
+      ],
+      [
+       5,
+       5
       ]
      ],
      "width": 4,
@@ -488,6 +492,7 @@
     "C"
    ],
    "c_rule": "shift_out",
+   "note": "logical shift left by n = imm (0 to 15). For n = 1 to 15, C = rs1[32-n] (the last bit shifted out through the MSB). A shift by 0 leaves C unchanged, Z and N still follow the result",
    "funct_bits": [
     4,
     3
@@ -498,7 +503,11 @@
      "bits": [
       [
        9,
-       6
+       7
+      ],
+      [
+       5,
+       5
       ]
      ],
      "width": 4,
@@ -533,6 +542,7 @@
     "C"
    ],
    "c_rule": "shift_out",
+   "note": "logical shift right by n = imm (0 to 15). For n = 1 to 15, C = rs1[n-1] (the last bit shifted out through the LSB). A shift by 0 leaves C unchanged, Z and N still follow the result",
    "funct_bits": [
     4,
     3
@@ -543,7 +553,11 @@
      "bits": [
       [
        9,
-       6
+       7
+      ],
+      [
+       5,
+       5
       ]
      ],
      "width": 4,
@@ -1560,6 +1574,66 @@
    },
    "reserved": []
   },
+  "joz": {
+   "name": "joz",
+   "mnemonic": "joz",
+   "type": "RX",
+   "funct": 5,
+   "group": "jumps",
+   "stage": "A",
+   "src": [
+    "rs1"
+   ],
+   "branch": {
+    "kind": "joz",
+    "base": "pc_next"
+   },
+   "note": "jumps if the whole register rs1 (32 bits) is zero (inv = 0) or non-zero (inv = 1). Same field layout as joc. Decision N24",
+   "funct_bits": [
+    5,
+    3
+   ],
+   "opcode": 5,
+   "fields": {
+    "inv": {
+     "bits": [
+      [
+       15,
+       15
+      ]
+     ],
+     "width": 1,
+     "signed": false,
+     "addr_scale": 1,
+     "bias": 0,
+     "range": [
+      0,
+      1
+     ]
+    },
+    "offset": {
+     "bits": [
+      [
+       14,
+       13
+      ],
+      [
+       9,
+       6
+      ]
+     ],
+     "width": 6,
+     "signed": true,
+     "addr_scale": 1,
+     "bias": 0,
+     "range": [
+      -32,
+      31
+     ]
+    }
+   },
+   "reserved": []
+  },
   "waitev": {
    "name": "waitev",
    "mnemonic": "waitev",
@@ -1570,17 +1644,7 @@
    "src": [
     "rs1"
    ],
-   "reserved": [
-    [
-     9,
-     9
-    ],
-    [
-     15,
-     13
-    ]
-   ],
-   "note": "reserved bits are the post-event delay and must be 0 for now",
+   "note": "delay is the post-event delay in cycles (0 to 15, bit 15 is the MSB and bit 9 the LSB). Delay 0 is the plain waitev. Decision N23",
    "funct_bits": [
     5,
     3
@@ -1634,8 +1698,29 @@
       0,
       1
      ]
+    },
+    "delay": {
+     "bits": [
+      [
+       15,
+       13
+      ],
+      [
+       9,
+       9
+      ]
+     ],
+     "width": 4,
+     "signed": false,
+     "addr_scale": 1,
+     "bias": 0,
+     "range": [
+      0,
+      15
+     ]
     }
-   }
+   },
+   "reserved": []
   },
   "cfg": {
    "name": "cfg",

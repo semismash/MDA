@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """MDA assembler (checker subset) for the protocol evaluation.
 
-Implements the 35 instructions plus the pseudo-instructions used by the firmware, label
+Implements the 36 instructions plus the pseudo-instructions used by the firmware, label
 resolution in halfword units (lli = 2), immediate range checks from Assembly.md, and simple
 .equ / .entryN / .data support. It does not emit binary. It exists to (a) reject firmware that
 breaks the ISA ranges and (b) feed the cycle-level simulator with exact slot costs.
@@ -33,7 +33,7 @@ RANGES = {
     'addi': (-8, 7), 'xori': (-8, 7), 'shli': (0, 15), 'shri': (0, 15),
     'lbi': (0, 255), 'lui': (0, 255), 'lli': (0, (1 << 24) - 1),
     'lb': (0, 31), 'sb': (0, 31), 'lw': (0, 31), 'sw': (0, 31),
-    'jrg': (-16, 15), 'jmp': (-128, 127), 'jof': (-32, 31), 'joc': (-32, 31), 'jnl': (-512, 511),
+    'jrg': (-16, 15), 'jmp': (-128, 127), 'jof': (-32, 31), 'joc': (-32, 31), 'joz': (-32, 31), 'jnl': (-512, 511),
     'pull': (0, 31), 'push': (0, 31), 'inp': (1, 32), 'outp': (1, 32), 'dl': (0, 1023), 'dlrg': (0, 127),
 }
 
@@ -245,6 +245,12 @@ def assemble(text, name='<src>', extra_syms=None):  # NEW: extra_syms = linker s
             if mode not in ('all', 'any', 'none', 'notall'):
                 err(ln, 'bad joc mode')
             emit(ln, txt, op='joc', rs1=R(0), mode=mode, target=ops[2])
+        elif mn == 'joz':  # NEW: joz rs1, [@inv | @noinv,] label. Jumps if the whole of rs1 is zero (@inv: not zero). Reads and changes no flags (decision N24)
+            inv = '@inv' in ops
+            o = [x for x in ops if x not in ('@inv', '@noinv')]
+            if len(o) != 2 or ('@inv' in ops and '@noinv' in ops):
+                err(ln, 'joz takes: rs1, [@inv|@noinv,] label')
+            emit(ln, txt, op='joz', rs1=reg(o[0], ln), inv=inv, target=o[1])
         elif mn in ('lb', 'lw'):
             off, rs = mem(ops[1])
             emit(ln, txt, op=mn, rd=R(0), rs1=rs, imm=off)
@@ -270,7 +276,14 @@ def assemble(text, name='<src>', extra_syms=None):  # NEW: extra_syms = linker s
         elif mn == 'dlrg':
             emit(ln, txt, op='dlrg', rs1=R(0), imm=ops[1])
         elif mn == 'waitev':
-            kw = [x.lstrip('@') for x in ops[1:]]
+            # NEW: an optional operand without '@' is the post-event delay, 0 to 15 cycles (decision N23). Syntax TENTATIVE
+            nums = [x for x in ops[1:] if not x.startswith('@')]
+            if len(nums) > 1:
+                err(ln, 'waitev: more than one delay operand')
+            delay = ev(nums[0], ln) if nums else 0
+            if not 0 <= delay <= 15:
+                err(ln, f'waitev delay {delay} out of range 0..15 ("{txt}")')
+            kw = [x.lstrip('@') for x in ops[1:] if x.startswith('@')]
             # NEW: only the documented keywords, and no contradicting pair
             for k in kw:
                 if k not in ('any', 'all', 'set', 'clear', 'consume'):
@@ -279,7 +292,7 @@ def assemble(text, name='<src>', extra_syms=None):  # NEW: extra_syms = linker s
                 err(ln, 'waitev: @any and @all together')
             if 'set' in kw and 'clear' in kw:
                 err(ln, 'waitev: @set and @clear together')
-            emit(ln, txt, op='waitev', rs1=R(0), all_='all' in kw, clear='clear' in kw, consume='consume' in kw)
+            emit(ln, txt, op='waitev', rs1=R(0), all_='all' in kw, clear='clear' in kw, consume='consume' in kw, delay=delay)
         elif mn == 'cfg':
             t = ops[0].lstrip('#')
             if t not in TARGET:
@@ -337,8 +350,8 @@ def assemble(text, name='<src>', extra_syms=None):  # NEW: extra_syms = linker s
                 inv = base in ('geu', 'leu', 'ge', 'le')
                 emit(ln, txt, op='jof', flag=FLAG['N'], inv=inv, target=ops[2])
         elif mn in ('$beqz', '$bnez'):
-            emit(ln, txt, op='addi', rd=None, rs1=R(0), imm='0')
-            emit(ln, txt, op='jof', flag=FLAG['Z'], inv=(mn == '$bnez'), target=ops[1])
+            # NEW: one joz, which leaves the flags alone (Assembly.md). Far forms are not implemented here
+            emit(ln, txt, op='joz', rs1=R(0), inv=(mn == '$bnez'), target=ops[1])
         # NEW: $neg, $spush, $spop (Assembly.md, Pseudo-instructions). rsp is r0.
         elif mn == '$neg':
             emit(ln, txt, op='xori', rd=R(0), rs1=R(1), imm='-1')
@@ -361,8 +374,8 @@ def assemble(text, name='<src>', extra_syms=None):  # NEW: extra_syms = linker s
                 emit(ln, txt, op='xori', rd=rd, rs1=rd, imm='-1')
                 emit(ln, txt, op='add', rd=rd, rs1=rd, rs2=a)
                 emit(ln, txt, op='addi', rd=rd, rs1=rd, imm='1')
-        elif mn in ('$jof', '$joc'):
-            err(ln, 'far-capable $jof/$joc not implemented in the checker, use jof/joc')
+        elif mn in ('$jof', '$joc', '$joz'):
+            err(ln, 'far-capable $jof/$joc/$joz not implemented in the checker, use jof/joc/joz')
         else:
             err(ln, f'unknown mnemonic {mn}')
 

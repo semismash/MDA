@@ -274,7 +274,7 @@ def check(isa, doc=None, asm_path=None, verbose=True):
     n_mn = len({i.mnemonic for i in isa.instrs})
     if n_mn != isa.y['isa']['mnemonics'] or len(isa.instrs) != isa.y['isa']['encodings']:
         problems.append(f'counts: {n_mn} mnemonics / {len(isa.instrs)} encodings, expected {isa.y["isa"]["mnemonics"]} / {isa.y["isa"]["encodings"]}')
-    say(f'[3] semantics: {n_mn} mnemonics, {len(isa.instrs)} encodings (spec: 35 and 37)')
+    say(f'[3] semantics: {n_mn} mnemonics, {len(isa.instrs)} encodings (spec: 36 and 38)')
 
     # 4. worked examples: encode must give the doc's word, decode must give the operands back
     ok = 0

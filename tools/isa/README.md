@@ -50,5 +50,5 @@ to also compare value ranges with an assembler.
 
 For each of the 65,536 words, compare your RTL decoder's `illegal` output, and the instruction it identifies, with `golden_decode.csv`.
 Compare control outputs (register usage, flag updates, memory and branch class) against the `src`, `dst`, `dst_when`, `flags`, `mem` and
-`branch` attributes in `isa_tables.json`. The legal and illegal counts to expect are 44,288 and 21,248
-(unused funct 12,288, reserved bits 8,192, reserved values 768).
+`branch` attributes in `isa_tables.json`. The legal and illegal counts to expect are 46,272 and 19,264
+(unused funct 11,264, reserved bits 7,232, reserved values 768).

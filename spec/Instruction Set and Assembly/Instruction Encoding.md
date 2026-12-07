@@ -1,4 +1,4 @@
-There are 8 encoding types of instructions in the MDA ISA, plus the suffix halfword which follows `lli`. They are `RR`, `RI-A`, `RI-Z`, `DI-L`, `DI-Z`, `NX`, `RX`, `SX` and the `SUFFIX`. There are 35 instructions, which are encoded in 37 opcode and FUNCT combinations, as `jof` and `joc` each have two variants (see the section on variants).
+There are 8 encoding types of instructions in the MDA ISA, plus the suffix halfword which follows `lli`. They are `RR`, `RI-A`, `RI-Z`, `DI-L`, `DI-Z`, `NX`, `RX`, `SX` and the `SUFFIX`. There are 36 instructions, which are encoded in 38 opcode and FUNCT combinations, as `jof` and `joc` each have two variants (see the section on variants).
 
 - Instructions are 16 bits long. The loader sends them as 16-bit units, so there is no byte order on the load path. In a byte-oriented file (e.g. a hex dump), the low byte comes first (little-endian).
 - The PC counts instruction addresses, which are 16-bit halfwords (so the byte address divided by 2). All jump offsets are relative to the next instruction (PC + 1).
@@ -23,7 +23,7 @@ The following types of fields include -
 |DI-L|Direct immediate instructions, with `rd`, load immediate type|`lbi` `lli` `lui`|
 |DI-Z|Direct immediate instructions, with `rd`, other type|`jmp` `pull` `rpin`|
 |NX|No `rd`, only an immediate|`jnl` `jof` `inp` `outp` `dl` `flg`|
-|RX|No `rd`, an immediate and `rs1`|`joc` `push` `wpin` `dlrg` `waitev` `cfg`|
+|RX|No `rd`, an immediate and `rs1`|`joc` `joz` `push` `wpin` `dlrg` `waitev` `cfg`|
 |SX|No `rd`, an immediate, `rs1` and `rs2`|`sb` `sw`|
 |SUFFIX|The 16-bit word that comes after `lli`|(part of `lli`)|
 
@@ -67,7 +67,7 @@ The funct codes of every type are given as follows. A code that is marked unused
 |DI-L|`lui` (00), `lbi` (01), unused (10), `lli` (11)|
 |DI-Z|`jmp` (00), `pull` (01), unused (10), `rpin` (11)|
 |NX|`inp` (000), `outp` (001), `jnl` (010), `jof` (011), `dl` (100), unused (101), `flg` (110), `jof` inverted (111)|
-|RX|`joc` any (000), `push` (001), `joc` all (010), `wpin` (011), `dlrg` (100), unused (101), `waitev` (110), `cfg` (111)|
+|RX|`joc` any (000), `push` (001), `joc` all (010), `wpin` (011), `dlrg` (100), `joz` (101), `waitev` (110), `cfg` (111)|
 |SX|`sb` (00), `sw` (01), unused (10), unused (11)|
 
 ### Instruction Variants
@@ -75,6 +75,7 @@ The funct codes of every type are given as follows. A code that is marked unused
 - `jof` and `joc` are each encoded with two funct codes, which differ by exactly one bit. They are not extra instructions, the mnemonics and the assembly stay the same, the bit is a condition modifier. This keeps the full 6-bit offset (-32 to 31) of the conditional jumps.
     - `jof` - funct `011` jumps if the flag is set, funct `111` (bit 2 set) is the inverted variant, which jumps if the flag is clear.
     - `joc` - funct `010` is the all variant, and funct `000` (bit 1 clear) is the any variant. In each, the invert bit in the immediate (`IMM[6]`) inverts the condition. So `@all` is funct `010` with invert 0, `@notall` is funct `010` with invert 1, `@any` is funct `000` with invert 0, and `@none` is funct `000` with invert 1.
+- `joz` is a single instruction with one funct code (`101`). The invert bit (`IMM[6]`, bit 15) selects the polarity, as in `joc`, so no second funct code is needed. With this instruction the RX type has no unused funct code left.
 
 ### Encoding of Each Instruction
 
@@ -88,8 +89,8 @@ All RR instructions are encoded as `[RD, RS1, RS2, WB, FUNCT, 000]`, and have no
 |---|---|---|---|
 |`add`|`add rd, rs1, rs2`|`000`|Sets `Z`, `N`, `C`|
 |`xor`|`xor rd, rs1, rs2`|`001`|Sets `Z`, `N`|
-|`shl`|`shl rd, rs1, rs2`|`010`|`rs2` is the shift amount. Sets `Z`, `N`, `C`|
-|`shr`|`shr rd, rs1, rs2`|`011`|`rs2` is the shift amount. Sets `Z`, `N`, `C`|
+|`shl`|`shl rd, rs1, rs2`|`010`|`rs2[4:0]` is the shift amount (0 to 31). A larger value acts as the amount modulo 32, so a shift by 32 leaves the value and `C` unchanged. A shift by 0 leaves `C` unchanged. Sets `Z`, `N`, `C`|
+|`shr`|`shr rd, rs1, rs2`|`011`|`rs2[4:0]` is the shift amount, with the same rules as `shl`. Sets `Z`, `N`, `C`|
 |`cmp`|`cmp rd, rs1, rs2`|`100`|Unsigned three-way compare. `rd` = 1 if `rs1` > `rs2`, -1 (so 0xFFFFFFFF) if `rs1` < `rs2`, 0 if equal. `N` is set if less, `Z` if equal, otherwise both are 0|
 |`cmpa`|`cmpa rd, rs1, rs2`|`101`|The same, signed|
 |`and`|`and rd, rs1, rs2`|`110`|Sets `Z`, `N`|
@@ -168,7 +169,8 @@ Encoded as `[IMM[6:4] (bits 15:13), RS1, IMM[3:0] (bits 9:6), FUNCT, 101]`. The 
 |`joc` all|`joc rs1, @all \| @notall, label`|`010`|The same fields as `joc` any. `IMM[6]` = bit 15 is the invert (0 for all, 1 for not all)|
 |`wpin`|`wpin rs1, #pin`|`011`|`IMM[4:0]` = bit 13 and bits 9:6, the pin number (0 to 23). `IMM[6:5]` = bits 15:14 are reserved (0)|
 |`dlrg`|`dlrg rs1, imm`|`100`|`IMM[6:0]` = bits 15:13 and 9:6, unsigned, the offset added to `rs1`, 0 to 127|
-|`waitev`|`waitev rs1, mode`|`110`|`IMM[0]` bit 6 = all (0 is any). `IMM[1]` bit 7 = clear (0 is set). `IMM[2]` bit 8 = consume. `IMM[6:3]` = bit 9 and bits 15:13 are reserved for the post-event delay, and must be 0 for now|
+|`joz`|`joz rs1, [@noinv \| @inv], label`|`101`|`IMM[6]` = bit 15, invert (0 jumps if `rs1` is zero, 1 jumps if `rs1` is non-zero). `IMM[5:0]` = bits 14:13 and 9:6, signed offset -32 to 31. The whole of `rs1` (32 bits) is tested, not only the low 16 bits. No flag is read or changed|
+|`waitev`|`waitev rs1, mode[, delay]`|`110`|`IMM[0]` bit 6 = all (0 is any). `IMM[1]` bit 7 = clear (0 is set). `IMM[2]` bit 8 = consume. `IMM[6:3]` = bits 15:13 and bit 9 (bit 15 is the most significant bit), the post-event delay in cycles, unsigned, 0 to 15. A delay of 0 is the plain `waitev` (see `Events.md`)|
 |`cfg`|`cfg #target, rs1`|`111`|`IMM[2:0]` = bits 8:6, the target - `000` `PIN`, `001` `WATCH`, `010` `ENG_DIV`, `011` `ENG_CTL`, `100` `ENG_ABORT`, `101` `TMR`. `110` and `111` are reserved targets (a bad `cfg`). `IMM[6:3]` = bit 9 and bits 15:13 are reserved (0)|
 
 #### SX Type (OPCODE `100`)
@@ -184,7 +186,7 @@ Encoded as `[IMM[4:2] (bits 15:13), RS1, RS2, IMM[1:0] (bits 6:5), FUNCT, 100]`.
 
 - An instruction is illegal if its funct code is unused, or if a reserved field is not 0. The reserved fields are -
     - `pull`: `IMM[7:5]`. `push` and `wpin`: `IMM[6:5]`. `inp` and `outp`: `IMM[9:5]`.
-    - `flg`: `IMM[9:6]`. `waitev`: `IMM[6:3]`. `cfg`: `IMM[6:3]`.
+    - `flg`: `IMM[9:6]`. `cfg`: `IMM[6:3]`.
     - `rpin`: the modes `101` to `111`.
 - An illegal instruction has no architectural effect at all (no register, flag, memory or pin changes), it only sets `ERR` with cause `110` (see `Events.md`). It takes its normal slot, and the thread keeps running.
 - Values that are valid encodings but have no meaning at runtime are faults of their own, not illegal instructions - a reserved `cfg` target (`110`, `111`) or a pin number above 23 is a bad `cfg` or a bad pin access.
@@ -217,10 +219,13 @@ The following examples are computed from the layouts above -
 |`flg @ack_err, @ack_ovr`|`0x00F1`|`0000000011110001`|
 |`joc r2, @all, label (-3)`|`0x6B55`|`0110101101010101`|
 |`joc r2, @none, label (-3)`|`0xEB45`|`1110101101000101`|
+|`joz r2, label (-3)`|`0x6B6D`|`0110101101101101`|
+|`joz r2, @inv, label (-3)`|`0xEB6D`|`1110101101101101`|
 |`push r5, 24`|`0x360D`|`0011011000001101`|
 |`wpin r1, #3`|`0x04DD`|`0000010011011101`|
 |`dlrg r2, 5`|`0x0965`|`0000100101100101`|
 |`waitev r2, @any, @set, @consume`|`0x0935`|`0000100100110101`|
+|`waitev r2, @any, @set, @consume, 3`|`0x2B35`|`0010101100110101`|
 |`cfg #TMR, r1`|`0x057D`|`0000010101111101`|
 |`sb r1, 5(r7)`|`0x3CA4`|`0011110010100100`|
 |`sw r1, 5(r7)`|`0x3CAC`|`0011110010101100`|

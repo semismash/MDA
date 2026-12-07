@@ -8,7 +8,7 @@ Follows `Assembly.md`; the gaps against it are listed at the bottom.
 |---|---|
 | `mda_pyasm.py` | this assembler: `.mda` check, block comments, linker script, encoding with `isa_gen.Isa.encode` (bit layouts come from `isa.yaml` only), then decodes every word again as a self-check |
 | `mda_asm.py` | your checker (parser, pseudoinstructions, labels, range checks). Patched, every change is marked `# NEW:` |
-| `test_mda_pyasm.py` | 51 tests: the 27 yaml examples, pseudoinstructions, the Assembly.md rules, linker script, errors, CLI |
+| `test_mda_pyasm.py` | 54 tests: the 30 yaml examples, pseudoinstructions, the Assembly.md rules, linker script, errors, CLI |
 | `isa.yaml`, `isa_gen.py` (yours, unchanged) | the ISA |
 
 Keep all five in one folder (or pass `--isa path/to/isa.yaml`; `isa_gen.py` must sit next to it). Needs PyYAML.
@@ -33,11 +33,13 @@ Without `--ld` the memories are 1024 halfwords (IMEM) and 1024 bytes (DMEM) and 
 - `$li` with a label operand always uses `lli`; a constant must fit 32 bits
 - `$neg`, `$spush`, `$spop`
 - `waitev` rejects unknown keywords and contradicting pairs
+- `joz rs1, [@inv|@noinv,] label` (decision N24), and `$beqz` / `$bnez` now expand to one `joz` (1 slot, flags untouched)
+- `waitev` takes an optional last operand, the post-event delay 0 to 15 (decision N23, assembler syntax TENTATIVE). The evaluation simulator in `tools/eval_model` does not model the delay and rejects it
 - `jnl` wraps around the instruction memory (offset taken the short way round)
 - `assemble(..., extra_syms)` for linker symbols
 
 ## Gaps against Assembly.md (left on purpose, this is the minimal assembler)
-- **No far forms and no relaxation.** `$jof`, `$joc`, far `$call` and the far versions of the compare-and-branch pseudoinstructions are
+- **No far forms and no relaxation.** `$jof`, `$joc`, `$joz`, far `$call` and the far versions of the compare-and-branch pseudoinstructions are
   not implemented. A plain `jof`/`joc`/`$bxx` that is out of range (-32 to 31) is an error. This is the gap most likely to hurt on
   real firmware, and the main thing SkalaV2's layout loop is for.
 - `$waitp`, `.macro` / `.endm`, multi-file features, the `.entry` fall-through warning and the cycle listing are not implemented.

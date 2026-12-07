@@ -3,7 +3,7 @@
 
 Needs mda_asm.py, mda_pyasm.py, isa_gen.py and isa.yaml (default: next to this file).
 
-Positive cases are tied to the 27 worked examples in isa.yaml (which came from the doc by hand), so the expected words are
+Positive cases are tied to the 30 worked examples in isa.yaml (which came from the doc by hand), so the expected words are
 never copied into this file: they are looked up from the yaml by example name and checked against what the assembler emits.
 """
 import json
@@ -52,7 +52,7 @@ def branch_case(fmt, k):
     return 'tgt: $nop\n' + '  $nop\n' * (-k - 2) + f'  {ins}\n', -k - 1
 
 
-# example name -> (asm line or branch format, branch offset or None). Same 27 names as the examples block in isa.yaml.
+# example name -> (asm line or branch format, branch offset or None). Same 30 names as the examples block in isa.yaml.
 CASES = [
     ('add',    'add r0, r5, r6', None),
     ('xori',   'xori @na, r7, -1', None),
@@ -74,10 +74,13 @@ CASES = [
     ('flg',    'flg @ack_err, @ack_ovr', None),
     ('joc_all', 'joc r2, @all, {L}', -3),
     ('joc_any', 'joc r2, @none, {L}', -3),
+    ('joz',    'joz r2, {L}', -3),
+    ('joz',    'joz r2, @inv, {L}', -3),
     ('push',   'push r5, 24', None),
     ('wpin',   'wpin r1, #3', None),
     ('dlrg',   'dlrg r2, 5', None),
     ('waitev', 'waitev r2, @any, @set, @consume', None),
+    ('waitev', 'waitev r2, @any, @set, @consume, 3', None),
     ('cfg',    'cfg #TMR, r1', None),
     ('sb',     'sb r1, 5(r7)', None),
     ('sw',     'sw r1, 5(r7)', None),
@@ -293,6 +296,33 @@ class AssemblyMdDirectives(unittest.TestCase):
         src = '$nop\n' * 10 + 'tgt: $nop\n' + '$nop\n' * 889 + 'jnl tgt\n'
         w = words(src)
         self.assertEqual(w[900], ISA.encode('jnl', offset=133))
+
+    def test_joz_forms_and_range(self):
+        self.assertEqual(words('t: joz r1, t\n'), words('t: joz r1, @noinv, t\n'))       # @noinv is the default
+        self.assertNotEqual(words('t: joz r1, t\n'), words('t: joz r1, @inv, t\n'))
+        self.bad(MDA + ENTRIES + 'joz r1, @inv, @noinv, L\nL: $nop\n', 'joz takes')
+        self.bad(MDA + ENTRIES + 'joz r1\n', 'joz takes')
+        self.bad(MDA + ENTRIES + 'joz r1, far\n' + '$nop\n' * 40 + 'far: $nop\n', 'out of range')
+        self.bad(MDA + ENTRIES + '$joz r1, @inv, L\nL: $nop\n', 'not implemented')
+
+    def test_beqz_bnez_use_joz(self):
+        # one slot, and no flag is written: the old two-instruction form used addi @na, rs, 0
+        self.assertEqual(words('t: $beqz r3, t\n'), words('t: joz r3, @noinv, t\n'))
+        self.assertEqual(words('t: $bnez r3, t\n'), words('t: joz r3, @inv, t\n'))
+        self.assertEqual(len(words('t: $beqz r3, t\n')), 1)
+
+    def test_waitev_delay(self):
+        base = words('waitev r2, @any, @set, @consume\n')[0]
+        for d in (0, 1, 2, 4, 8, 15):
+            w = words(f'waitev r2, @any, @set, @consume, {d}\n')[0]
+            # the delay is word bits {15:13, 9}, bit 15 the most significant
+            got = ((w >> 12) & 0b1110) | ((w >> 9) & 1)
+            self.assertEqual(got, d, f'delay {d}: 0x{w:04X}')
+            self.assertEqual(w & ~0xE200, base & ~0xE200)           # nothing else moves
+        self.assertEqual(words('waitev r2, @any, @set, @consume, 0\n')[0], base)
+        self.bad(MDA + ENTRIES + 'waitev r2, @any, 16\n', 'out of range')
+        self.bad(MDA + ENTRIES + 'waitev r2, @any, -1\n', 'out of range')
+        self.bad(MDA + ENTRIES + 'waitev r2, @any, 1, 2\n', 'more than one delay')
 
     def test_na_only_with_wb_instructions(self):
         self.bad(MDA + ENTRIES + 'lbi @na, 1\n', 'bad register')

@@ -21,7 +21,7 @@ Three hardware threads share one short pipeline in strict round-robin order. Eac
 | --- | --- |
 | Threads | 3, strict round-robin, no stalls |
 | Pipeline | Three stages shared by all threads: IF (address), ID (data and decode), EX |
-| Instructions | 16 bits wide, 35 mnemonics (37 encodings), `lli` builds a 24-bit constant over two words |
+| Instructions | 16 bits wide, 36 mnemonics (38 encodings), `lli` builds a 24-bit constant over two words |
 | Datapath | 32 bits, 8 general registers per thread (three register banks) |
 | Flags | One flag register per thread (Z, N, C, ERR, ERRC, OVR, ...) read by flag-mask jumps |
 | Memories | Instruction: 1024 × 16 SRAM macro. Data: 256 × 32 SRAM macro (1 KB), byte and word access |

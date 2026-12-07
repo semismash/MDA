@@ -22,7 +22,7 @@ src/mda_fetch.sv                           # A
 src/mda_pc.sv                              # A
 src/mda_if_id.sv                           # A
 src/mda_id_ex.sv                           # A
-src/mda_decoder.sv                         # A (decodes all 35 instructions)
+src/mda_decoder.sv                         # A (decodes all 36 instructions)
 src/mda_regfile.sv                         # A (X)
 src/mda_ex.sv                              # A
 src/mda_alu.sv                             # A (X)
