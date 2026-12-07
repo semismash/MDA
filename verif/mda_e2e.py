@@ -47,6 +47,7 @@ def encode_prog(prog):
         elif op == 'joc':
             name, inv = {'all': ('joc_all', 0), 'notall': ('joc_all', 1), 'any': ('joc_any', 0), 'none': ('joc_any', 1)}[i['mode']]
             words[addr] = enc(name, rs1=i['rs1'], inv=inv, offset=i['off'])
+        elif op == 'joz': words[addr] = enc('joz', rs1=i['rs1'], inv=int(i['inv']), offset=i['off'])
         elif op == 'jrg': words[addr] = enc('jrg', rd=i['rd'], rs1=i['rs1'], imm=i['imm'])
         else: raise ValueError(op)
     return {a: (w[0] if isinstance(w, (list, tuple)) else w) & 0xFFFF for a, w in words.items()}
@@ -93,8 +94,10 @@ def gen_thread(t, rng, n=40, faults=True, fault_p=0.0, jrg_p=0.03):
         elif c < 0.83: items.append(('ins', f'lb r{wr()}, {rng.randrange(32)}(r7)', 1))
         elif c < 0.90:
             f = rng.choice(FLG); items.append(('ins', f"jof {f}, {new_label(rng.randrange(1,5))}{', @inv' if rng.random()<0.5 else ''}", 1))
-        elif c < 0.94:
+        elif c < 0.92:
             mode = rng.choice(['all','any','none','notall']); items.append(('ins', f'joc r{reg()}, @{mode}, {new_label(rng.randrange(1,5))}', 1))
+        elif c < 0.94:   # joz: whole-register zero test, @inv for not-zero. Reads and changes no flags
+            items.append(('ins', f"joz r{reg()}, {'@inv, ' if rng.random()<0.5 else ''}{new_label(rng.randrange(1,5))}", 1))
         elif c < 0.96: items.append(('ins', f'jmp r{wr()}, {new_label(rng.randrange(1,4))}', 1))
         elif c < 0.97: items.append(('ins', f'jnl {new_label(rng.randrange(1,4))}', 1))
         elif faults and c < 0.985:
@@ -236,6 +239,29 @@ end2:
     $halt
 """
 
+# ------------------------------------------------------------------ directed joz program (decision N24)
+def joz_program():
+    """joz: zero test on the whole of rs1, @inv for not-zero, no flags read or changed. Covers both offset limits (-32 and +31),
+    a value that is non-zero only in its upper bits, and the flags being left alone."""
+    nops = lambda n: '    $nop\n' * n
+    t0 = ('.entry0\n    lbi  r1, 3\n    lbi  r4, 0\n'
+          'loop0:\n' + '    addi r4, r4, 1\n' + nops(29) + '    addi r1, r1, -1\n    joz  r1, @inv, loop0\n'
+          '    lbi  r5, 1\n    $halt\n')
+    t1 = ('.entry1\n    lbi  r1, 0\n    lbi  r2, 0\n    joz  r1, skip1\n' + nops(30) + '    lbi  r2, 99\n'    # forward jump at the offset limit +31
+          'skip1:\n    lbi  r3, 7\n    lbi  r6, 5\n    joz  r6, never1\n    lbi  r4, 1\n'                         # not taken: r6 is not zero
+          'never1:\n    joz  r6, @inv, taken1\n    lbi  r5, 2\n    jnl  e1\n'
+          'taken1:\n    lbi  r5, 3\ne1:\n    $halt\n')
+    t2 = ('.entry2\n    lbi  r1, 0\n    lui  r1, 1\n'                       # r1 = 0x01000000: low 16 bits and low 24 bits are zero, the whole register is not
+          '    lbi  r2, 4\n    lbi  r3, 9\n    cmp  @na, r2, r3\n'          # sets the flags; joz must neither read nor change them
+          '    joz  r1, wrong2\n    lbi  r4, 1\n    jnl  a2\n'
+          'wrong2:\n    lbi  r4, 2\n'
+          'a2:\n    joz  r1, @inv, right2\n    lbi  r5, 2\n    jnl  b2\n'
+          'right2:\n    lbi  r5, 1\n'
+          'b2:\n    lbi  r6, 0\n    joz  r6, @noinv, z2\n    lbi  r7, 2\n    jnl  c2\n'
+          'z2:\n    lbi  r7, 1\n'
+          'c2:\n    sw   r4, 0(r2)\n    sw   r5, 1(r2)\n    sw   r7, 2(r2)\n    $halt\n')
+    return '.mda\n.text\n' + t0 + t1 + t2
+
 # ------------------------------------------------------------------ run the RTL
 IDLE = dict(rst_n=1, go=0, entry_pc0=0, entry_pc1=0, entry_pc2=0, imem_ld_we=0, imem_ld_addr=0, imem_ld_data=0, dmem_ld_we=0, dmem_ld_addr=0, dmem_ld_data=0)
 def run_rtl(src, cycles, defs=None, seed=1):
@@ -283,12 +309,16 @@ def fuzz(seeds, n=40, cycles=800, mode='mixed', defs=None):
     return fails
 
 if __name__ == '__main__':
-    ap = argparse.ArgumentParser(); ap.add_argument('cmd', choices=['directed', 'fuzz'])
+    ap = argparse.ArgumentParser(); ap.add_argument('cmd', choices=['directed', 'joz', 'fuzz'])
     ap.add_argument('--count', type=int, default=100); ap.add_argument('--first', type=int, default=1)
     ap.add_argument('--mode', default='mixed', choices=['plain', 'jrg', 'faults', 'mixed']); ap.add_argument('--len', type=int, default=40); ap.add_argument('--cycles', type=int, default=800)
     a = ap.parse_args()
     if a.cmd == 'directed':
         bad = compare(PROG, 900)
         print("directed three-thread program, 900 cycles:", "MATCH (registers, flags, data memory)" if not bad else f"{len(bad)} MISMATCHES"); [print("   ", b) for b in bad]
+        sys.exit(1 if bad else 0)
+    if a.cmd == 'joz':
+        bad = compare(joz_program(), 900)
+        print("directed joz program, 900 cycles:", "MATCH (registers, flags, data memory)" if not bad else f"{len(bad)} MISMATCHES"); [print("   ", b) for b in bad]
         sys.exit(1 if bad else 0)
     fails = fuzz(range(a.first, a.first + a.count), a.len, a.cycles, a.mode); sys.exit(1 if fails else 0)

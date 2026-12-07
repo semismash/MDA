@@ -9,7 +9,7 @@ module mda_branch_unit (
     input  logic        br_joc_all,     // joc, all selection
     input  Instruction  instr,          // raw EX word (jof flag number, joc invert bit, and the offset fields)
     input  Flags        flags,          // flags of the thread in EX
-    input  Word         rs1_data,       // joc flag mask in the low 16 bits
+    input  Word         rs1_data,       // joc flag mask in the low 16 bits, joz zero test on all 32 bits
     input  PcAddr       ex_pc,          // PC of the thread in EX (selected by the wrapper)
     // OUTPUTS:
     output logic        taken,          // the jump is taken (used by trace)
@@ -23,6 +23,7 @@ module mda_branch_unit (
     localparam JOF_MASK_START_BIT   = 15;
     localparam JOF_MASK_END_BIT     = 12;
     localparam JOC_INV_BIT          = 15;
+    localparam JOZ_INV_BIT          = 15;   // joz has the joc field layout: invert bit at 15, offset in two ranges (see below)
     localparam JMP_OFFSET_START_BIT     = 12;
     localparam JMP_OFFSET_END_BIT       = 5;
     localparam JNL_OFFSET_START_BIT     = 15;
@@ -46,6 +47,7 @@ module mda_branch_unit (
     logic  cond_all;
     logic  cond_inv;
     logic  hit;
+    logic  joz_hit;     // joz condition: rs1 == 0, inverted by instr[15]
 
     assign is_jrg = (br_type == BR_JRG); // if the branch is jrg
 
@@ -70,6 +72,9 @@ module mda_branch_unit (
             end
         endcase
     end
+
+    // joz: zero detect on the whole of rs1 (registered in ID/EX), XOR the invert bit. Does not read or change any flag
+    assign joz_hit = ~(|rs1_data) ^ instr[JOZ_INV_BIT];
 
     // the flag-mask condition, shared with waitev later
     mda_cond u_cond (
@@ -99,6 +104,9 @@ module mda_branch_unit (
                 BR_JOC: begin
                     taken = hit;
                 end
+                BR_JOZ: begin
+                    taken = joz_hit;
+                end
                 default: begin
                     taken = 1'b0;
                 end
@@ -115,7 +123,7 @@ module mda_branch_unit (
             BR_JMP:  pc_offset = {{(IMEM_ADDR_WIDTH-JMP_OFFSET_WIDTH){instr[JMP_OFFSET_START_BIT]}}, instr[JMP_OFFSET_START_BIT:JMP_OFFSET_END_BIT]};                                                              // 8 bits
             BR_JNL:  pc_offset = instr[JNL_OFFSET_START_BIT:JNL_OFFSET_END_BIT];                                                                                                                                  // 10 bits, the whole PC width
             BR_JOF:  pc_offset = {{(IMEM_ADDR_WIDTH-JOF_OFFSET_WIDTH){instr[JOF_OFFSET_START_BIT]}}, instr[JOF_OFFSET_START_BIT:JOF_OFFSET_END_BIT]};                                                              // 6 bits
-            BR_JOC:  pc_offset = {{(IMEM_ADDR_WIDTH-JOC_OFFSET_WIDTH){instr[JOC_OFFSET_HI_START_BIT]}}, instr[JOC_OFFSET_HI_START_BIT:JOC_OFFSET_HI_END_BIT], instr[JOC_OFFSET_LO_START_BIT:JOC_OFFSET_LO_END_BIT]};   // 6 bits from two ranges
+            BR_JOC, BR_JOZ:  pc_offset = {{(IMEM_ADDR_WIDTH-JOC_OFFSET_WIDTH){instr[JOC_OFFSET_HI_START_BIT]}}, instr[JOC_OFFSET_HI_START_BIT:JOC_OFFSET_HI_END_BIT], instr[JOC_OFFSET_LO_START_BIT:JOC_OFFSET_LO_END_BIT]};   // 6 bits from two ranges (joc and joz share the layout)
             BR_JRG:  pc_offset = {{(IMEM_ADDR_WIDTH-JRG_OFFSET_WIDTH){instr[JRG_OFFSET_START_BIT]}}, instr[JRG_OFFSET_START_BIT:JRG_OFFSET_END_BIT]};                                                              // 5 bits
             default: pc_offset = '0;
         endcase

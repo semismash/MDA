@@ -17,8 +17,8 @@
 isa:
   name: MDA
   word_bits: 16
-  mnemonics: 35
-  encodings: 37          # jof and joc each use two funct codes
+  mnemonics: 36
+  encodings: 38          # jof and joc each use two funct codes, joz uses one funct code and an invert bit
   byte_order: little     # in a byte-oriented file the low byte comes first
 
 types:
@@ -27,7 +27,7 @@ types:
   RI-A: {opcode: 2, funct: "4:3", rd: "15:13", rs1: "12:10", wb: "6", unused_funct: []}
   RI-Z: {opcode: 3, funct: "4:3", rd: "15:13", rs1: "12:10", unused_funct: [3]}
   SX:   {opcode: 4, funct: "4:3", rs1: "12:10", rs2: "9:7", unused_funct: [2, 3]}
-  RX:   {opcode: 5, funct: "5:3", rs1: "12:10", unused_funct: [5]}
+  RX:   {opcode: 5, funct: "5:3", rs1: "12:10", unused_funct: []}
   DI-L: {opcode: 6, funct: "4:3", rd: "15:13", unused_funct: [2]}
   DI-Z: {opcode: 7, funct: "4:3", rd: "15:13", unused_funct: [2]}
 
@@ -366,6 +366,16 @@ instructions:
     stage: B
     src: [rs1]
     fields: {imm: {bits: ["15:13", "9:6"]}}
+  - name: joz
+    mnemonic: joz
+    type: RX
+    funct: 5
+    group: jumps
+    stage: A
+    src: [rs1]
+    branch: {kind: joz, base: pc_next}
+    fields: {inv: {bits: ["15"]}, offset: {bits: ["14:13", "9:6"], signed: true}}
+    note: "jumps if the whole register rs1 (32 bits) is zero (inv = 0) or non-zero (inv = 1). Same field layout as joc. Decision N24"
   - name: waitev
     mnemonic: waitev
     type: RX
@@ -373,9 +383,8 @@ instructions:
     group: temporal_event
     stage: B
     src: [rs1]
-    fields: {all: {bits: ["6"]}, clear: {bits: ["7"]}, consume: {bits: ["8"]}}
-    reserved: ["9", "15:13"]
-    note: "reserved bits are the post-event delay and must be 0 for now"
+    fields: {all: {bits: ["6"]}, clear: {bits: ["7"]}, consume: {bits: ["8"]}, delay: {bits: ["15:13", "9"]}}
+    note: "delay is the post-event delay in cycles (0 to 15, bit 15 is the MSB and bit 9 the LSB). Delay 0 is the plain waitev. Decision N23"
   - name: cfg
     mnemonic: cfg
     type: RX
@@ -415,7 +424,7 @@ suffix:
   bits: "15:0"
   maps_to: "constant[15:0]"
 
-# Worked examples from `Instruction Encoding.md` (27 of them). They were derived by hand from the layouts, independently of this file,
+# Worked examples from `Instruction Encoding.md` (30 of them). They were derived by hand from the layouts, independently of this file,
 # so they are the check that this file says what the doc says. Operands use this file's field names.
 examples:
   - {asm: "add r0, r5, r6",                       name: add,     ops: {rd: 0, rs1: 5, rs2: 6, wb: 1},       word: 0x1740}
@@ -438,10 +447,13 @@ examples:
   - {asm: "flg @ack_err, @ack_ovr",               name: flg,     ops: {ack_err: 1, ack_ovr: 1},            word: 0x00F1}
   - {asm: "joc r2, @all, label (-3)",             name: joc_all, ops: {rs1: 2, inv: 0, offset: -3},            word: 0x6B55}
   - {asm: "joc r2, @none, label (-3)",            name: joc_any, ops: {rs1: 2, inv: 1, offset: -3},            word: 0xEB45}
+  - {asm: "joz r2, label (-3)",                   name: joz,     ops: {rs1: 2, inv: 0, offset: -3},            word: 0x6B6D}
+  - {asm: "joz r2, @inv, label (-3)",             name: joz,     ops: {rs1: 2, inv: 1, offset: -3},            word: 0xEB6D}
   - {asm: "push r5, 24",                          name: push,    ops: {rs1: 5, shift: 24},                  word: 0x360D}
   - {asm: "wpin r1, #3",                          name: wpin,    ops: {rs1: 1, pin: 3},                     word: 0x04DD}
   - {asm: "dlrg r2, 5",                           name: dlrg,    ops: {rs1: 2, imm: 5},                     word: 0x0965}
   - {asm: "waitev r2, @any, @set, @consume",      name: waitev,  ops: {rs1: 2, all: 0, clear: 0, consume: 1}, word: 0x0935}
+  - {asm: "waitev r2, @any, @set, @consume, 3",   name: waitev,  ops: {rs1: 2, all: 0, clear: 0, consume: 1, delay: 3}, word: 0x2B35}
   - {asm: "cfg #TMR, r1",                         name: cfg,     ops: {rs1: 1, target: 5},                  word: 0x057D}
   - {asm: "sb r1, 5(r7)",                         name: sb,      ops: {rs2: 1, rs1: 7, offset: 5},             word: 0x3CA4}
   - {asm: "sw r1, 5(r7)",                         name: sw,      ops: {rs2: 1, rs1: 7, offset: 5},             word: 0x3CAC}
@@ -462,7 +474,8 @@ special_words:
   - {word: 0x0016, legal: false, why: "DI-L funct 10 is unused"}
   - {word: 0x0017, legal: false, why: "DI-Z funct 10 is unused"}
   - {word: 0x0029, legal: false, why: "NX funct 101 is unused"}
-  - {word: 0x002D, legal: false, why: "RX funct 101 is unused"}
+  - {word: 0x002D, legal: true,  name: joz,  why: "RX funct 101 is joz (inv = 0, offset 0, rs1 = r0)"}
+  - {word: 0x802D, legal: true,  name: joz,  why: "joz with the invert bit (bit 15) set"}
   - {word: 0x0014, legal: false, why: "SX funct 10 is unused"}
   - {word: 0x001C, legal: false, why: "SX funct 11 is unused"}
   # reserved fields that must be 0
@@ -473,11 +486,12 @@ special_words:
   - {word: 0x0801, legal: false, why: "inp with IMM[9:5] (bit 11) set"}
   - {word: 0x0809, legal: false, why: "outp with IMM[9:5] (bit 11) set"}
   - {word: 0x0135, legal: true,  name: waitev, why: "waitev with the consume bit (8) set and the reserved bits clear is legal"}
-  - {word: 0x2035, legal: false, why: "waitev with reserved bit 13 set"}
-  - {word: 0x0335, legal: false, why: "waitev with reserved bit 9 set (and consume)"}
+  - {word: 0x2035, legal: true,  name: waitev, why: "waitev with delay 2 (bit 13 set). It was illegal before the delay field existed"}
+  - {word: 0x0335, legal: true,  name: waitev, why: "waitev with delay 1 (bit 9 set) and consume"}
+  - {word: 0xE235, legal: true,  name: waitev, why: "waitev with the largest delay, 15 (bits 15:13 and 9 set)"}
   - {word: 0x023D, legal: false, why: "cfg with reserved bit 9 set"}
   - {word: 0x01BD, legal: true,  name: cfg,  why: "cfg target 110 is a run-time bad cfg, not an illegal word"}
-  - {word: 0x4035, legal: false, why: "waitev with reserved bit 14 set"}
+  - {word: 0x4035, legal: true,  name: waitev, why: "waitev with delay 4 (bit 14 set)"}
   - {word: 0x0025, legal: true,  name: dlrg, why: "funct 100 under opcode 101 is dlrg (a legal word)"}
   - {word: 0x000D, legal: true,  name: push, why: "push with reserved bits clear"}
   - {word: 0x001D, legal: true,  name: wpin, why: "wpin with reserved bits clear"}

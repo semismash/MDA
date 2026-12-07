@@ -6,7 +6,7 @@ The MDA ISA is a minimalist dual-nature instruction set which merges CPU operati
 - Registers and data are 32 bits wide, with 8 GPRs per thread.
 - Instructions can set flags, as stored in the `FLAGS` register.
     - The three basic flags are Zero `Z`, Negative `N`, and Carry `C`
-    - In addition to these, the `FLAGS` register also holds event flags. There are 16 flag slots in total, all local to a thread. The flag layout is given in the [`Events.md`](../Processor%20Architecture/Events.md)) file. There are a total of 35 instructions in the MDA instruction set, plus pseudo-instructions which assemble to one or more of them. _NOTE: The encoding of the instructions is not part of this file, it is defined in [`Instruction_Encoding.md`](Instruction%20Encoding.md)._
+    - In addition to these, the `FLAGS` register also holds event flags. There are 16 flag slots in total, all local to a thread. The flag layout is given in the [`Events.md`](../Processor%20Architecture/Events.md)) file. There are a total of 36 instructions in the MDA instruction set, plus pseudo-instructions which assemble to one or more of them. _NOTE: The encoding of the instructions is not part of this file, it is defined in [`Instruction_Encoding.md`](Instruction%20Encoding.md)._
 
 ## Instruction Types
 
@@ -17,7 +17,7 @@ Instructions are classified into the following types -
 |Register operations|`add` `xor` `and` `or` `cmp` `cmpa` `shl` `shr`|8|
 |Immediate operations|`addi` `xori` `shli` `shri`|4|
 |Immediate loading|`lbi` `lli` `lui`|3|
-|Jumps|`jmp` `jrg` `jnl` `jof` `joc`|5|
+|Jumps|`jmp` `jrg` `jnl` `jof` `joc` `joz`|6|
 |Memory access|`lb` `lw` `sb` `sw`|4|
 |Spatial|`pull` `push` `inp` `outp` `rpin` `wpin`|6|
 |Temporal & event|`dl` `dlrg` `waitev`|3|
@@ -41,7 +41,7 @@ Instructions are classified into the following types -
 |`xor`|Logical XOR on two register values.|
 |`cmp`|Sets a register value to 1 if rs1 is greater than rs2, -1 (so 0xFFFFFFFF) if `rs1` is lesser than `rs2`, and 0 if both are equal. Sets `N` to `1` if less than and `Z` to `1` if equal to, and sets both to `0` otherwise.|
 |`cmpa`|Same as `cmp` but performs a signed comparison instead.|
-|`shl`|Performs a logical left shift with zero extension on `rs1` by amount specified in `rs2`. Sets `C` flag to the last bit that was shifted out. A shift by 0 leaves `C` unchanged.|
+|`shl`|Performs a logical left shift with zero extension on `rs1` by amount specified in `rs2`. The amount is the low 5 bits of `rs2` (0 to 31), and a larger value acts as the amount modulo 32, so a shift by 32 leaves the value and `C` unchanged. Sets `C` flag to the last bit that was shifted out. A shift by 0 leaves `C` unchanged.|
 |`shr`|Performs a logical right shift with zero extension, otherwise same as above.|
 
 - Immediate Operations-
@@ -85,9 +85,10 @@ Instructions are classified into the following types -
 |`jnl`|Performs a non-linking unconditional jump (no `rd`), with enough reach to hit any instruction address. Used for far jumps. The offset is 10 bits, sign extended (-512 to 511), relative to PC + 1, and it wraps around the instruction memory, so it reaches any instruction address as long as the instruction memory has at most 1024 instruction addresses.|
 |`jof`|Performs a conditional jump to PC + 1 + IMM (6 bits, sign extended, so -32 to 31) without saving the return address. Checks one specific flag (out of the 16), and jumps if it's `1` (or if it's `0` for the inverted variant of the instruction).|
 |`joc`|Performs a conditional jump to PC + 1 + IMM (6 bits, sign extended, so -32 to 31) without saving the return address. The flag mask is taken from the register `rs1` (only its low 16 bits are used), so any of the flags can be selected. The selected flags are checked according to a mode, and the jump is performed if the condition holds.|
+|`joz`|Performs a conditional jump to PC + 1 + IMM (6 bits, sign extended, so -32 to 31) without saving the return address. The whole register `rs1` (32 bits) is tested, and the jump is performed if it is zero (or if it is non-zero, for the inverted variant selected by an invert bit in the immediate). No flag is read or changed, so it can follow any instruction without disturbing `Z`, `N` or `C`.|
 
-- The modes of `joc` are - all selected flags set, any selected flag set, no selected flag set, not all selected flags set. The instruction selects all or any, and an invert bit in the immediate inverts the condition. `jof` has an inverted variant in the same way. These are variants of the same instruction (see `Instruction_Encoding.md`), so there are still 35 instructions. `waitev` uses the same four conditions (see `Events.md`).
-- Conditional jumps (`jof` and `joc`) reach -32 to 31 instructions. A farther conditional jump is expanded by the assembler into an inverted conditional jump over a `jnl` (flagged using the `$` prefix, as it changes the cycle count).
+- The modes of `joc` are - all selected flags set, any selected flag set, no selected flag set, not all selected flags set. The instruction selects all or any, and an invert bit in the immediate inverts the condition. `jof` has an inverted variant in the same way, and `joz` has an invert bit. These are variants of the same instruction (see `Instruction_Encoding.md`), so there are 36 instructions in total. `waitev` uses the same four conditions (see `Events.md`).
+- Conditional jumps (`jof`, `joc` and `joz`) reach -32 to 31 instructions. A farther conditional jump is expanded by the assembler into an inverted conditional jump over a `jnl` (flagged using the `$` prefix, as it changes the cycle count).
 - Jumps have no penalty in the barrel pipeline, as the next instruction of the same thread is only fetched 3 cycles later.
 - Jump offsets are relative to the next instruction (PC + 1), in instruction addresses (an `lli` counts as 2). So a linking jump with an offset of 0 reads the address of the next instruction into `rd`, and `jnl` with an offset of 0 does nothing (it is used as `$nop`).
 - Choosing a jump -
@@ -99,6 +100,7 @@ Instructions are classified into the following types -
 |Far jump without a return address|`jnl`|Whole instruction memory|No|
 |Branch on one flag (e.g. `Z`, `ERR`)|`jof`|-32 to 31|No|
 |Branch on a combination of flags|`joc`|-32 to 31|No|
+|Branch on a register being zero or non-zero|`joz`|-32 to 31|No|
 
 #### Memory Access Instructions -
 
@@ -146,7 +148,7 @@ Instructions are classified into the following types -
 |---|---|---|---|
 |`dl`|`#cycles`|Put a processor's thread to sleep for IMM clock cycles (0 to 1023).||
 |`dlrg`|`rs1, #offset`|Put a processor's thread to sleep for RS1 + IMM (offset, 0 to 127) clock cycles. `rs1` is a 32-bit count, so a thread can sleep for a long time.||
-|`waitev`|`rs1, mode`|Put a processor's thread to sleep until the flags selected by the mask in `rs1` meet a condition (any or all selected flags set or clear), optionally consuming the sticky flags when it wakes up.||
+|`waitev`|`rs1, mode[, delay]`|Put a processor's thread to sleep until the flags selected by the mask in `rs1` meet a condition (any or all selected flags set or clear), optionally consuming the sticky flags when it wakes up. An optional delay of 0 to 15 cycles after the condition is met can be added (see [`Events.md`](../Processor%20Architecture/Events.md)).||
 
 - The true delay of `dl` and `dlrg` may be 0-2 cycles more than the instructed delay, as a thread always wakes up in its own slot (see [`Threading.md`](../Processor%20Architecture/Threading.md)).
 

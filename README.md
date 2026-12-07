@@ -5,13 +5,13 @@
 
 # MDA: Minimalist Deterministic Architecture
 
-A three-thread barrel processor for cycle-exact protocol emulation. Entry in the [Jane Street Protocol Emulator ASIC Competition](https://blog.janestreet.com/protocol-emulator-asic-competition/), targeting [Tiny Tapeout](https://tinytapeout.com) on IHP SG13CMOS5L (6x4 tiles, submission deadline 18 January 2027).
+A three-thread barrel processor for cycle-exact protocol emulation. Entry in the [Jane Street Protocol Emulator ASIC Competition](https://blog.janestreet.com/protocol-emulator-asic-competition/), targeting [Tiny Tapeout](https://tinytapeout.com) on IHP SG13CMOS5L (8x4 tiles, submission deadline 18 January 2027).
 
 ![MDA Stage A layout: two SRAM macros along the bottom edge, standard cells above](docs/img/gds_render.png)
 
-*Stage A hardened layout (GDS render). The instruction memory (left) and data memory (right) are SRAM macros; the processor logic occupies about a third of the core.*
+*Stage A hardened layout (GDS render, from the first 6x4 run). The instruction memory (left) and data memory (right) are SRAM macros; the processor logic occupies about a third of the core.*
 
-**Status.** Stage A (the processor core) is complete, verified and hardened with clean signoff. Stage B (pin and event hardware for the protocol engines) is in design.
+**Status.** Stage A (the processor core) is complete, verified and hardened with clean signoff, at 50 MHz on 6x4 and at 60 MHz on 8x4. Stage B (pin and event hardware for the protocol engines) is in design.
 
 ## Overview
 
@@ -21,9 +21,9 @@ Three hardware threads share one short pipeline in strict round-robin order. Eac
 | --- | --- |
 | Threads | 3, strict round-robin, no stalls |
 | Pipeline | Three stages shared by all threads: IF (address), ID (data and decode), EX |
-| Instructions | 16 bits wide, 35 mnemonics (37 encodings), `lli` builds a 24-bit constant over two words |
+| Instructions | 16 bits wide, 36 mnemonics (38 encodings), `lli` builds a 24-bit constant over two words |
 | Datapath | 32 bits, 8 general registers per thread (three register banks) |
-| Flags | One flag register per thread (Z, N, C, ERR, ERRC, OVR, ...) read by flag-mask jumps |
+| Flags | One flag register per thread (Z, N, C, ERR, ERRC, OVR, ...) read by flag-mask jumps. `joz` branches on a register being zero and touches no flag |
 | Memories | Instruction: 1024 × 16 SRAM macro. Data: 256 × 32 SRAM macro (1 KB), byte and word access |
 | Faults | Misaligned or out-of-bounds accesses and illegal instructions set ERR with a cause code; a second fault sets OVR |
 
@@ -48,11 +48,23 @@ From the second hardening run (full report in [docs/Stage_A_Baseline.md](docs/St
 | Signoff | KLayout DRC 0 errors, LVS 0 differences, antenna 0 violations |
 | Power estimate | 6.4 mW at 50 MHz (default switching activity) |
 
+### Stage A at 60 MHz on 8x4
+
+Hardening run after adding the `joz` branch (zero test on a whole register), with the clock raised to 16.67 ns.
+
+| | |
+| --- | --- |
+| Die / core | 1724.16 × 710.64 µm (1.225 mm²) / 1.208 mm² |
+| Area used | 22.8% of the core: 145,713 µm² of standard cells (10,389 cells, 1,017 flops) and 129,162 µm² of macros |
+| Clock | 16.67 ns (60 MHz) met in all corners; worst setup slack +0.878 ns (slow corner), worst hold slack +0.119 ns (fast corner) |
+| Signoff | KLayout DRC 0 errors, LVS 0 differences, antenna 0 violations |
+| Power estimate | 7.6 mW at 60 MHz (default switching activity) |
+
 ## Verification
 
-- **Instruction decode:** exhaustive over all 65,536 instruction words and both suffix states, against expectations generated from `tools/isa/isa.yaml`, the single source of truth for every encoding.
+- **Instruction decode:** exhaustive over all 65,536 instruction words (46,272 legal, 19,264 illegal) and both suffix states, against expectations generated from `tools/isa/isa.yaml`, the single source of truth for every encoding.
 - **Leaf modules:** ALU (80,000 random cases against an independent reference), load/store unit (against a byte-addressable reference memory), fault logic (exhaustive), scheduler and branch unit.
-- **Whole design:** `verif/mda_e2e.py` runs assembled programs on the elaborated RTL, including the memories and loader ports, and compares registers, flags and data memory withthe separately written cycle-level model in `tools/eval_model/`. A directed program and hundreds of random three-thread programs match, and 25 deliberately injected plumbing bugs were each caught.
+- **Whole design:** `verif/mda_e2e.py` runs assembled programs on the elaborated RTL, including the memories and loader ports, and compares registers, flags and data memory with the separately written cycle-level model in `tools/eval_model/`. Two directed programs (one for `joz`) and hundreds of random three-thread programs match. A few random seeds (mixed 2 and 142, jrg 2005, 2007 and 2014) differ, also on the code before `joz` was added, and are under investigation. 25 deliberately injected plumbing bugs were each caught.
 - **CI:** a cocotb test loads a program into the memories and checks the resulting data memory, and a gate-level test runs on the synthesized netlist.
 - **Lint:** Verilator `-Wall` clean in the simulation-RAM, macro and generated-Verilog configurations.
 
@@ -63,6 +75,7 @@ From the second hardening run (full report in [docs/Stage_A_Baseline.md](docs/St
 | `src/` | SystemVerilog RTL (`mda_*.sv`), the generated synthesis source `mda_synth.v`, SRAM macro stubs, `config.json` and the power-grid files |
 | `spec/` | Architecture, instruction set, encoding, events and I/O documents |
 | `docs/` | Stage A baseline report, positioning notes and images |
+| `asm/` | `mda_pyasm.py`, a minimal Python assembler that emits binaries, with its tests (no far jump forms yet) |
 | `tools/` | `isa/` (encoding generator and checks), `eval_model/` (assembler and cycle-level simulator), `gen_synth.py`, `sync_sources.py`, `lint.sh` |
 | `verif/` | Verification: decoder harness, end-to-end differential test, and the interpreter they run on |
 | `fw/` | Firmware used to evaluate the instruction set |
@@ -78,6 +91,8 @@ Run from the repository root. `lint.sh` needs Verilator (MSYS2 UCRT64 shell); `g
 python3 tools/isa/isa_gen.py --check          # encodings, tables and documents agree
 python3 verif/harness_decoder.py              # exhaustive decoder test
 python3 verif/mda_e2e.py directed             # directed program against the reference simulator
+python3 verif/mda_e2e.py joz                  # directed joz program
+python3 asm/test_mda_pyasm.py                 # assembler tests
 python3 verif/mda_e2e.py fuzz --count 100     # random three-thread programs
 bash tools/lint.sh                            # Verilator lint, three configurations
 python3 tools/gen_synth.py                    # regenerate src/mda_synth.v after RTL changes
@@ -88,7 +103,7 @@ The SystemVerilog is the source of truth. Tiny Tapeout's tools read the design w
 
 ## Documentation
 
-- [Instruction set](spec/Instruction%20Set%20and%20Assembly/Instruction%20Set.md), [encoding](spec/Instruction%20Set%20and%20Assembly/Instruction%20Encoding.md) and [assembly syntax](spec/Instruction%20Set%20and%20Assembly//Assembly.md)
+- [Instruction set](spec/Instruction%20Set%20and%20Assembly/Instruction%20Set.md), [encoding](spec/Instruction%20Set%20and%20Assembly/Instruction%20Encoding.md) and [assembly syntax](spec/Instruction%20Set%20and%20Assembly/Assembly.md)
 - [Threading](spec/Processor%20Architecture/Threading.md), [events](spec/Processor%20Architecture/Events.md) and [I/O interface](spec/Processor%20Architecture/I-O%20Interface.md)
 - [Stage A microarchitecture](spec/Processor%20Architecture/Stage_A_Microarchitecture.md).
 - [Stage A baseline report](docs/Stage_A_Baseline.md)

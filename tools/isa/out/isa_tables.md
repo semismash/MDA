@@ -1,4 +1,4 @@
-<!-- GENERATED from isa.yaml (sha256 a2def3e3217f9752) by isa_gen.py. Do not edit by hand. -->
+<!-- GENERATED from isa.yaml (sha256 1d0a869ee88a09a3) by isa_gen.py. Do not edit by hand. -->
 # MDA instruction encoding tables (generated)
 
 Bit ranges are instruction-word bits. A field with several ranges is their concatenation, MSB first.
@@ -11,10 +11,10 @@ Registers: rd [15:13], rs1 [12:10], rs2 [9:7], wb [6].
 |---|---|---|---|---|---|---|
 | `add` | `000` | A | - | - | Z,N,C |  |
 | `xor` | `001` | A | - | - | Z,N |  |
-| `shl` | `010` | A | - | - | Z,N,C | rs2 is the shift amount (low 5 bits). A shift by 0 leaves C unchanged |
-| `shr` | `011` | A | - | - | Z,N,C | logical shift right. A shift by 0 leaves C unchanged |
-| `cmp` | `100` | A | - | - | Z,N | unsigned. rd = 1 if rs1 < rs2. N = less, Z = equal, otherwise both 0 |
-| `cmpa` | `101` | A | - | - | Z,N | signed compare, same flag rules as cmp |
+| `shl` | `010` | A | - | - | Z,N,C | logical shift left by n = rs2[4:0]. For n = 1 to 31, C = rs1[32-n] (the last bit shifted out through the MSB). A shift by 0 leaves C unchanged, Z and N still follow the result |
+| `shr` | `011` | A | - | - | Z,N,C | logical shift right by n = rs2[4:0]. For n = 1 to 31, C = rs1[n-1] (the last bit shifted out through the LSB). A shift by 0 leaves C unchanged, Z and N still follow the result |
+| `cmp` | `100` | A | - | - | Z,N | unsigned three-way compare: rd = 1 if rs1 > rs2, -1 (0xFFFFFFFF) if rs1 < rs2, 0 if equal. Z and N follow from the result like any other ALU operation (N = less, Z = equal, both 0 if greater) |
+| `cmpa` | `101` | A | - | - | Z,N | signed three-way compare, same result and flag rules as cmp |
 | `and` | `110` | A | - | - | Z,N |  |
 | `or` | `111` | A | - | - | Z,N |  |
 
@@ -34,14 +34,14 @@ Registers: no registers. Unused funct codes (illegal): 5.
 
 ## RI-A (opcode `010`, funct [4:3])
 
-Registers: rd [15:13], rs1 [12:10], wb [5].
+Registers: rd [15:13], rs1 [12:10], wb [6].
 
 | Instruction | Funct | Stage | Fields | Reserved (must be 0) | Flags set | Notes |
 |---|---|---|---|---|---|---|
-| `addi` | `00` | A | `imm` [9:6] signed (-8 to 7) | - | Z,N,C |  |
-| `xori` | `01` | A | `imm` [9:6] signed (-8 to 7) | - | Z,N | imm = -1 is a NOT |
-| `shli` | `10` | A | `imm` [9:6] unsigned (0 to 15) | - | Z,N,C |  |
-| `shri` | `11` | A | `imm` [9:6] unsigned (0 to 15) | - | Z,N,C |  |
+| `addi` | `00` | A | `imm` [9:7,5] signed (-8 to 7) | - | Z,N,C |  |
+| `xori` | `01` | A | `imm` [9:7,5] signed (-8 to 7) | - | Z,N | imm = -1 is a NOT |
+| `shli` | `10` | A | `imm` [9:7,5] unsigned (0 to 15) | - | Z,N,C | logical shift left by n = imm (0 to 15). For n = 1 to 15, C = rs1[32-n] (the last bit shifted out through the MSB). A shift by 0 leaves C unchanged, Z and N still follow the result |
+| `shri` | `11` | A | `imm` [9:7,5] unsigned (0 to 15) | - | Z,N,C | logical shift right by n = imm (0 to 15). For n = 1 to 15, C = rs1[n-1] (the last bit shifted out through the LSB). A shift by 0 leaves C unchanged, Z and N still follow the result |
 
 ## RI-Z (opcode `011`, funct [4:3])
 
@@ -64,7 +64,7 @@ Registers: rs1 [12:10], rs2 [9:7]. Unused funct codes (illegal): 2, 3.
 
 ## RX (opcode `101`, funct [5:3])
 
-Registers: rs1 [12:10]. Unused funct codes (illegal): 5.
+Registers: rs1 [12:10].
 
 | Instruction | Funct | Stage | Fields | Reserved (must be 0) | Flags set | Notes |
 |---|---|---|---|---|---|---|
@@ -73,7 +73,8 @@ Registers: rs1 [12:10]. Unused funct codes (illegal): 5.
 | `joc` (joc_all) | `010` | A | `inv` [15] unsigned (0 to 1); `offset` [14:13,9:6] signed (-32 to 31) | - | - | all (inv = 0) or not-all (inv = 1) of the flags in the mask rs1[15:0] are set |
 | `wpin` | `011` | B | `pin` [13,9:6] unsigned (0 to 31) | [15:14] | - |  |
 | `dlrg` | `100` | B | `imm` [15:13,9:6] unsigned (0 to 127) | - | - |  |
-| `waitev` | `110` | B | `all` [6] unsigned (0 to 1); `clear` [7] unsigned (0 to 1); `consume` [8] unsigned (0 to 1) | [9], [15:13] | - | reserved bits are the post-event delay and must be 0 for now |
+| `joz` | `101` | A | `inv` [15] unsigned (0 to 1); `offset` [14:13,9:6] signed (-32 to 31) | - | - | jumps if the whole register rs1 (32 bits) is zero (inv = 0) or non-zero (inv = 1). Same field layout as joc. Decision N24 |
+| `waitev` | `110` | B | `all` [6] unsigned (0 to 1); `clear` [7] unsigned (0 to 1); `consume` [8] unsigned (0 to 1); `delay` [15:13,9] unsigned (0 to 15) | - | - | delay is the post-event delay in cycles (0 to 15, bit 15 is the MSB and bit 9 the LSB). Delay 0 is the plain waitev. Decision N23 |
 | `cfg` | `111` | B | `target` [8:6] unsigned (0 to 7) | [9], [15:13] | - | targets 6 and 7 are a bad cfg at run time, not illegal words |
 
 ## DI-L (opcode `110`, funct [4:3])

@@ -418,6 +418,9 @@ class Sim:
             cond = {'all': sel == m, 'any': sel != 0, 'none': sel == 0, 'notall': sel != m}[md]
             if cond:
                 nxt = ins['addr'] + 1 + ins['off']
+        elif op == 'joz':   # whole-register zero test, no flags read or changed
+            if (r[ins['rs1']] == 0) != ins['inv']:
+                nxt = ins['addr'] + 1 + ins['off']
         elif op in ('lb', 'lw', 'sb', 'sw'):
             w = op in ('lw', 'sw')
             a = r[ins['rs1']] + ins['imm'] * (4 if w else 1)
