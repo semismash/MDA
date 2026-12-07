@@ -120,7 +120,7 @@ def resolve(items):
     for i, it in enumerate(items):
         if it[0] != 'jrg': out.append(it); continue
         rd, k = it[1], it[2]
-        later = [j for j in range(i + 1, len(items)) if items[j][0] in ('ins', 'jrg')]
+        later = [j for j in range(i + 1, len(items)) if items[j][0] == 'ins']  # never target a jrg: its jmp (which loads r5) would be skipped
         tgt = addr[later[min(k, len(later)) - 1]] if later else addr[i] + 1
         out.append(('ins', f'jrg r{rd}, r5, {tgt - addr[i]}', 1))
     return out
