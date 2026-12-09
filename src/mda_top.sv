@@ -1,7 +1,13 @@
 import mda_pkg::*;
 
 // MDA top: the core with its instruction and data memories, and the loader write ports (used by the testbench, later by the hardware loader).
-module mda_top (
+// ------------------------------------------------------------------------------
+// STAGE B: HAS_STAGE_B is forwarded to mda_core (and from there to mda_ex/mda_wb). Pin ports are not added yet; they
+// arrive with the pin front end, in a later pass.
+module mda_top #(
+    parameter HAS_STAGE_B = 0
+) (
+// ------------------------------------------------------------------------------
     // clock and reset
     input  logic         clk,
     input  logic         rst_n,
@@ -49,7 +55,9 @@ module mda_top (
     Word         dm_wdata, dm_rdata;
     logic [3:0]  dm_wstrb;
 
-    mda_core u_core (
+    mda_core #(
+        .HAS_STAGE_B (HAS_STAGE_B)     // STAGE B: forwarded from this module's own parameter
+    ) u_core (
         .clk            (clk),
         .rst_n          (rst_n),
         .go             (go),

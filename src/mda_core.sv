@@ -1,7 +1,14 @@
 import mda_pkg::*;
 
 // MDA core, Stage A: three-thread barrel pipeline (IF, ID, EX). The instruction and data memories are outside, behind the imem_* and dm_* ports.
-module mda_core (
+// ------------------------------------------------------------------------------
+// STAGE B: HAS_STAGE_B is forwarded to mda_ex (and from there to mda_wb). Until the shift-engine, pin, timer and doorbell
+// units are built, the Stage B inputs of mda_ex are tied to the Stage A defaults inside this module (see below), so the
+// parameter stays 0 regardless of its value here; it is in place so the top level does not need editing again later.
+module mda_core #(
+    parameter HAS_STAGE_B = 0
+) (
+// ------------------------------------------------------------------------------
     // clock and reset
     input  logic         clk,
     input  logic         rst_n,
@@ -58,12 +65,13 @@ module mda_core (
     logic  id_v;
 
     mda_sched u_sched (
-        .clk       (clk),
-        .rst_n     (rst_n),
-        .run       (run),
-        .if_thread (if_thread),
-        .id_thread (id_thread),
-        .id_v      (id_v)
+        .clk        (clk),
+        .rst_n      (rst_n),
+        .run        (run),
+        .sleep_mask (3'b000),     // STAGE B: no thread can sleep until the timing/wait unit exists
+        .if_thread  (if_thread),
+        .id_thread  (id_thread),
+        .id_v       (id_v)
     );
 
     // EX stage signals (from mda_id_ex), needed by fetch
@@ -247,7 +255,9 @@ module mda_core (
     );
 
     // EX stage
-    mda_ex u_ex (
+    mda_ex #(
+        .HAS_STAGE_B (HAS_STAGE_B)     // STAGE B: forwarded from this module's own parameter
+    ) u_ex (
         .clk            (clk),
         .rst_n          (rst_n),
         .ex_v           (ex_v),
@@ -272,6 +282,25 @@ module mda_core (
         .ex_sp_valid    (ex_sp_valid),
         .ex_pc          (ex_pc),
         .dm_rdata       (dm_rdata),
+        // ------------------------------------------------------------------
+        // STAGE B: tied to the Stage A defaults until the shift-engine, pin, timer and doorbell units exist and are
+        // wired in here in their place (sp_result 0, no fault, no engine/doorbell/pin-event/timer activity, OSR always
+        // reads empty).
+        .sp_result       (32'd0),
+        .sp_fault_cfg    (1'b0),
+        .sp_fault_pin    (1'b0),
+        .sp_fault_engine (1'b0),
+        .sp_fault_waitev (1'b0),
+        .sb_isr_rdy      (3'b000),
+        .sb_osr_empty    (3'b111),
+        .sb_u_msg_n      (3'b000),
+        .sb_f_msg_n      (3'b000),
+        .sb_u_msg_p      (3'b000),
+        .sb_f_msg_p      (3'b000),
+        .sb_pe           (3'b000),
+        .sb_u_tmr        (3'b000),
+        .sb_f_tmr        (3'b000),
+        // ------------------------------------------------------------------
         .pc_in1         (pc_in1),
         .pc_in2         (pc_in2),
         .pc_cin         (pc_cin),

@@ -2,7 +2,13 @@ import mda_pkg::*;
 import mda_isa_pkg::*;
 
 // EX stage: ALU, jump control, load/store, fault collection, write-back and the three per-thread flag registers. Only the thread in EX is active.
-module mda_ex (
+// ------------------------------------------------------------------------------
+// STAGE B: HAS_STAGE_B is forwarded to mda_wb, which masks the Stage B register write while it is 0 (Stage A behavior).
+// Default stays 0 until the shift-engine/pin/timer units exist and sp_result carries a real value.
+module mda_ex #(
+    parameter HAS_STAGE_B = 0
+) (
+// ------------------------------------------------------------------------------
     // clock and reset
     input  logic        clk,
     input  logic        rst_n,
@@ -30,6 +36,25 @@ module mda_ex (
     // from mda_fetch and the data memory
     input  PcAddr       ex_pc,          // PC of the thread in EX
     input  Word         dm_rdata,       // data memory read data
+    // ------------------------------------------------------------------------
+    // STAGE B: inputs from the units that do not exist yet. mda_core ties these off (sp_result to 0, the fault
+    // strobes to 0, isr_rdy/the doorbells/pe/tmr to 0, osr_empty to all-ones) so Stage A behavior is unchanged
+    // until the real pin, engine, timer and doorbell logic is wired in.
+    input  Word         sp_result,       // write-back result of pull/rpin, selected into w_ex_data by RES_SP
+    input  logic        sp_fault_cfg,    // bad cfg (cause 010)
+    input  logic        sp_fault_pin,    // bad rpin/wpin pin access (cause 011)
+    input  logic        sp_fault_engine, // bad engine launch (cause 100)
+    input  logic        sp_fault_waitev, // bad waitev mask (cause 101)
+    input  ThreadSel    sb_isr_rdy,      // shift-engine ISR ready, one bit per thread
+    input  ThreadSel    sb_osr_empty,    // shift-engine OSR empty, one bit per thread
+    input  ThreadSel    sb_u_msg_n,      // doorbell MSG_N update strobe, one bit per thread
+    input  ThreadSel    sb_f_msg_n,      // doorbell MSG_N value, one bit per thread
+    input  ThreadSel    sb_u_msg_p,      // doorbell MSG_P update strobe, one bit per thread
+    input  ThreadSel    sb_f_msg_p,      // doorbell MSG_P value, one bit per thread
+    input  ThreadSel    sb_pe,           // pin event (LIVE), one bit per thread
+    input  ThreadSel    sb_u_tmr,        // TMR complete update strobe, one bit per thread
+    input  ThreadSel    sb_f_tmr,        // TMR complete value, one bit per thread
+    // ------------------------------------------------------------------------
     // OUTPUTS:
     // to mda_fetch
     output logic        pc_in1,
@@ -142,20 +167,27 @@ module mda_ex (
     assign err_now = flags_ex[FLAG_ERR];
 
     mda_fault u_fault (
-        .ex_v           (ex_v),
-        .illegal        (ex_illegal),
-        .lsu_fault      (lsu_fault),
-        .lsu_fault_type (lsu_fault_type),
-        .err_now        (err_now),
-        .u_err          (u_err),
-        .f_err          (f_err),
-        .f_errc         (f_errc),
-        .u_ovr          (u_ovr),
-        .f_ovr          (f_ovr)
+        .ex_v            (ex_v),
+        .illegal         (ex_illegal),
+        .lsu_fault       (lsu_fault),
+        .lsu_fault_type  (lsu_fault_type),
+        // STAGE B: the four new fault sources, passed straight through from this module's own inputs
+        .sp_fault_cfg    (sp_fault_cfg),
+        .sp_fault_pin    (sp_fault_pin),
+        .sp_fault_engine (sp_fault_engine),
+        .sp_fault_waitev (sp_fault_waitev),
+        .err_now         (err_now),
+        .u_err           (u_err),
+        .f_err           (f_err),
+        .f_errc          (f_errc),
+        .u_ovr           (u_ovr),
+        .f_ovr           (f_ovr)
     );
 
     // write-back
-    mda_wb u_wb (
+    mda_wb #(
+        .HAS_STAGE_B (HAS_STAGE_B)     // STAGE B: forwarded from this module's own parameter, default 0
+    ) u_wb (
         .ex_v        (ex_v),
         .ex_thread   (ex_thread),
         .reg_write   (ex_reg_write),
@@ -164,7 +196,7 @@ module mda_ex (
         .res_sel     (ex_res_sel),
         .alu_result  (alu_result),
         .link        (link),
-        .sp_result   (32'd0),
+        .sp_result   (sp_result),     // STAGE B: was tied to 32'd0; now the real write-back result of pull/rpin
         .ld_valid    (ld_valid),
         .ld_rd       (ld_rd),
         .ld_thread   (ld_thread),
@@ -201,17 +233,18 @@ module mda_ex (
         .u_err       (u_err & sel0),
         .f_err       (f_err),
         .f_errc      (f_errc),
-        .f_isr_rdy   (1'b0),
-        .f_osr_empty (1'b1),
-        .u_msg_n     (1'b0),
-        .f_msg_n     (1'b0),
-        .u_msg_p     (1'b0),
-        .f_msg_p     (1'b0),
-        .f_pe        (1'b0),
+        // STAGE B: thread 0's bit of each per-thread engine/doorbell/pin/timer signal (was tied to the Stage A defaults)
+        .f_isr_rdy   (sb_isr_rdy[0]),
+        .f_osr_empty (sb_osr_empty[0]),
+        .u_msg_n     (sb_u_msg_n[0]),
+        .f_msg_n     (sb_f_msg_n[0]),
+        .u_msg_p     (sb_u_msg_p[0]),
+        .f_msg_p     (sb_f_msg_p[0]),
+        .f_pe        (sb_pe[0]),
         .u_ovr       (u_ovr & sel0),
         .f_ovr       (f_ovr),
-        .u_tmr       (1'b0),
-        .f_tmr       (1'b0),
+        .u_tmr       (sb_u_tmr[0]),
+        .f_tmr       (sb_f_tmr[0]),
         .flags_out   (flags0)
     );
 
@@ -226,17 +259,18 @@ module mda_ex (
         .u_err       (u_err & sel1),
         .f_err       (f_err),
         .f_errc      (f_errc),
-        .f_isr_rdy   (1'b0),
-        .f_osr_empty (1'b1),
-        .u_msg_n     (1'b0),
-        .f_msg_n     (1'b0),
-        .u_msg_p     (1'b0),
-        .f_msg_p     (1'b0),
-        .f_pe        (1'b0),
+        // STAGE B: thread 1's bit of each per-thread engine/doorbell/pin/timer signal (was tied to the Stage A defaults)
+        .f_isr_rdy   (sb_isr_rdy[1]),
+        .f_osr_empty (sb_osr_empty[1]),
+        .u_msg_n     (sb_u_msg_n[1]),
+        .f_msg_n     (sb_f_msg_n[1]),
+        .u_msg_p     (sb_u_msg_p[1]),
+        .f_msg_p     (sb_f_msg_p[1]),
+        .f_pe        (sb_pe[1]),
         .u_ovr       (u_ovr & sel1),
         .f_ovr       (f_ovr),
-        .u_tmr       (1'b0),
-        .f_tmr       (1'b0),
+        .u_tmr       (sb_u_tmr[1]),
+        .f_tmr       (sb_f_tmr[1]),
         .flags_out   (flags1)
     );
 
@@ -251,17 +285,18 @@ module mda_ex (
         .u_err       (u_err & sel2),
         .f_err       (f_err),
         .f_errc      (f_errc),
-        .f_isr_rdy   (1'b0),
-        .f_osr_empty (1'b1),
-        .u_msg_n     (1'b0),
-        .f_msg_n     (1'b0),
-        .u_msg_p     (1'b0),
-        .f_msg_p     (1'b0),
-        .f_pe        (1'b0),
+        // STAGE B: thread 2's bit of each per-thread engine/doorbell/pin/timer signal (was tied to the Stage A defaults)
+        .f_isr_rdy   (sb_isr_rdy[2]),
+        .f_osr_empty (sb_osr_empty[2]),
+        .u_msg_n     (sb_u_msg_n[2]),
+        .f_msg_n     (sb_f_msg_n[2]),
+        .u_msg_p     (sb_u_msg_p[2]),
+        .f_msg_p     (sb_f_msg_p[2]),
+        .f_pe        (sb_pe[2]),
         .u_ovr       (u_ovr & sel2),
         .f_ovr       (f_ovr),
-        .u_tmr       (1'b0),
-        .f_tmr       (1'b0),
+        .u_tmr       (sb_u_tmr[2]),
+        .f_tmr       (sb_f_tmr[2]),
         .flags_out   (flags2)
     );
 
@@ -281,7 +316,8 @@ module mda_ex (
     assign tr_c_we        = u_carry_ex;
     assign tr_c           = alu_carry;
     assign tr_taken       = taken;
-    assign tr_fault       = ex_v & (lsu_fault | ex_illegal);
+    // STAGE B: added the four new fault sources (sp_fault_cfg/pin/engine/waitev, all 1'b0 until mda_core wires in the real units)
+    assign tr_fault       = ex_v & (lsu_fault | ex_illegal | sp_fault_cfg | sp_fault_pin | sp_fault_engine | sp_fault_waitev);
     assign tr_fault_cause = f_errc;
     assign tr_mem_addr    = alu_result;
 

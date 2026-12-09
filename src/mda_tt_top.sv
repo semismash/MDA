@@ -2,7 +2,13 @@ import mda_pkg::*;
 
 // Tiny Tapeout wrapper, Stage A harness: reset synchronizer, an automatic go after reset, and an 8-bit trace hash on uo_out that keeps the core alive.
 // The module name must match top_module in info.yaml. Programs run from whatever the memories hold until the hardware loader exists (Stage B).
-module tt_um_mda (
+// ------------------------------------------------------------------------------
+// STAGE B: HAS_STAGE_B is forwarded to mda_top. The pin front end, the SPI-slave loader and moving the trace hash off
+// pins #8-15 are not done here yet; they replace this harness's fixed go pulse and static pad drive in a later pass.
+module tt_um_mda #(
+    parameter HAS_STAGE_B = 0
+) (
+// ------------------------------------------------------------------------------
     input  wire [7:0] ui_in,
     output wire [7:0] uo_out,
     input  wire [7:0] uio_in,
@@ -39,7 +45,9 @@ module tt_um_mda (
     Flags         tr_flags;
     Cause         tr_fault_cause;
 
-    mda_top u_top (
+    mda_top #(
+        .HAS_STAGE_B (HAS_STAGE_B)     // STAGE B: forwarded from this module's own parameter
+    ) u_top (
         .clk            (clk),
         .rst_n          (rst_n_sync),
         .go             (go),
