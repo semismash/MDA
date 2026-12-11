@@ -1,12 +1,13 @@
 import mda_pkg::*;
 
 // MDA core, Stage A: three-thread barrel pipeline (IF, ID, EX). The instruction and data memories are outside, behind the imem_* and dm_* ports.
+// STAGE B: the Stage B units (mda_pins, three mda_engine instances, mda_events) are instantiated here and wired to the EX stage.
+// HAS_STAGE_B is forwarded to mda_ex (and from there to mda_wb); with the units in place its default is 1.
 // ------------------------------------------------------------------------------
-// STAGE B: HAS_STAGE_B is forwarded to mda_ex (and from there to mda_wb). Until the shift-engine, pin, timer and doorbell
-// units are built, the Stage B inputs of mda_ex are tied to the Stage A defaults inside this module (see below), so the
-// parameter stays 0 regardless of its value here; it is in place so the top level does not need editing again later.
 module mda_core #(
-    parameter HAS_STAGE_B = 0
+    parameter HAS_STAGE_B = 1,
+    parameter SAMPLE_COMP = SAMPLE_COMP_DEFAULT,   // STAGE B: engine sample compensation, 0 or 2 cycles
+    parameter PIN_INVERT  = PIN_INVERT_DEFAULT     // STAGE B: 1 builds the per-pin output invert
 ) (
 // ------------------------------------------------------------------------------
     // clock and reset
@@ -19,7 +20,14 @@ module mda_core #(
     input  PcAddr        entry_pc2,
     input  Instruction   imem_data,     // instruction memory read data (valid the cycle after imem_addr)
     input  Word          dm_rdata,      // data memory read data (valid the cycle after a load)
+    input  logic [NUM_PINS-1:0] pad_in, // STAGE B: pad levels, pin n at bit n
     // OUTPUTS:
+    // STAGE B: pads
+    // ------------------------------------------------------------------------
+    output logic [NUM_PINS-1:0] pad_out,    // level driven
+    output logic [NUM_PINS-1:0] pad_oe,     // output enable (bidirectional pins)
+    output logic [NUM_PINS-1:0] pin_level,  // synchronized pin levels (for the firmware loader)
+    // ------------------------------------------------------------------------
     // instruction memory
     output logic         imem_en,
     output PcAddr        imem_addr,
@@ -63,12 +71,13 @@ module mda_core #(
     // scheduler
     Thread if_thread, id_thread;
     logic  id_v;
+    ThreadSel sleep_mask;       // STAGE B: threads asleep in dl, dlrg or waitev
 
     mda_sched u_sched (
         .clk        (clk),
         .rst_n      (rst_n),
         .run        (run),
-        .sleep_mask (3'b000),     // STAGE B: no thread can sleep until the timing/wait unit exists
+        .sleep_mask (sleep_mask), // STAGE B: from mda_events (dl, dlrg, waitev)
         .if_thread  (if_thread),
         .id_thread  (id_thread),
         .id_v       (id_v)
@@ -254,6 +263,19 @@ module mda_core #(
         .ex_sp_op      (ex_sp_op)
     );
 
+    // STAGE B: signals between the EX stage and the Stage B units
+    // ------------------------------------------------------------------------
+    Word      rpin_result, push_data, isr_ex;
+    logic     pin_cfg_fault, pin_fault, evt_cfg_fault, waitev_fault, ack_err, ack_ovr;
+    logic     eng_cfg_fault, eng_launch_fault;
+    ThreadSel pe, pin_ovr_set, eng_ovr_set, evt_ovr_set;
+    ThreadSel isr_rdy, osr_empty, eng_busy, eng_data_out, eng_clk_out;
+    ThreadSel u_msg_n, f_msg_n, u_msg_p, f_msg_p, u_tmr, f_tmr;
+    ThreadSel eng_has_din, eng_has_dout, eng_has_cin, eng_has_cout, eng_din_level, eng_cin_level, eng_cin_prev;
+    ThreadSel eng_cin_idle, eng_dout_idle, eng_cout_idle, eng_gate_ok;
+    Flags     flags_view0, flags_view1, flags_view2;
+    // ------------------------------------------------------------------------
+
     // EX stage
     mda_ex #(
         .HAS_STAGE_B (HAS_STAGE_B)     // STAGE B: forwarded from this module's own parameter
@@ -280,26 +302,33 @@ module mda_core #(
         .ex_mem_op      (ex_mem_op),
         .ex_mem_byte    (ex_mem_byte),
         .ex_sp_valid    (ex_sp_valid),
+        .ex_sp_op       (ex_sp_op),             // STAGE B: pull and push borrow the ALU shifter
         .ex_pc          (ex_pc),
         .dm_rdata       (dm_rdata),
+        // STAGE B: from the Stage B units (the Stage A ties are gone)
         // ------------------------------------------------------------------
-        // STAGE B: tied to the Stage A defaults until the shift-engine, pin, timer and doorbell units exist and are
-        // wired in here in their place (sp_result 0, no fault, no engine/doorbell/pin-event/timer activity, OSR always
-        // reads empty).
-        .sp_result       (32'd0),
-        .sp_fault_cfg    (1'b0),
-        .sp_fault_pin    (1'b0),
-        .sp_fault_engine (1'b0),
-        .sp_fault_waitev (1'b0),
-        .sb_isr_rdy      (3'b000),
-        .sb_osr_empty    (3'b111),
-        .sb_u_msg_n      (3'b000),
-        .sb_f_msg_n      (3'b000),
-        .sb_u_msg_p      (3'b000),
-        .sb_f_msg_p      (3'b000),
-        .sb_pe           (3'b000),
-        .sb_u_tmr        (3'b000),
-        .sb_f_tmr        (3'b000),
+        .sp_isr          (isr_ex),
+        .rpin_result     (rpin_result),
+        .sp_fault_cfg    (pin_cfg_fault | eng_cfg_fault | evt_cfg_fault),
+        .sp_fault_pin    (pin_fault),
+        .sp_fault_engine (eng_launch_fault),
+        .sp_fault_waitev (waitev_fault),
+        .sb_isr_rdy      (isr_rdy),
+        .sb_osr_empty    (osr_empty),
+        .sb_u_msg_n      (u_msg_n),
+        .sb_f_msg_n      (f_msg_n),
+        .sb_u_msg_p      (u_msg_p),
+        .sb_f_msg_p      (f_msg_p),
+        .sb_pe           (pe),
+        .sb_u_tmr        (u_tmr),
+        .sb_f_tmr        (f_tmr),
+        .sb_ovr_set      (pin_ovr_set | eng_ovr_set | evt_ovr_set),
+        .sb_ack_err      (ack_err),
+        .sb_ack_ovr      (ack_ovr),
+        .sp_push_data    (push_data),
+        .flags_view0     (flags_view0),
+        .flags_view1     (flags_view1),
+        .flags_view2     (flags_view2),
         // ------------------------------------------------------------------
         .pc_in1         (pc_in1),
         .pc_in2         (pc_in2),
@@ -329,6 +358,126 @@ module mda_core #(
         .tr_fault_cause (tr_fault_cause),
         .tr_mem_addr    (tr_mem_addr)
     );
+
+    // STAGE B: pins, shift engines (one per thread) and the timing/event unit
+    // ------------------------------------------------------------------------
+    mda_pins #(
+        .PIN_INVERT (PIN_INVERT)
+    ) u_pins (
+        .clk           (clk),
+        .rst_n         (rst_n),
+        .pad_in        (pad_in),
+        .ex_v          (ex_v),
+        .ex_sp_valid   (ex_sp_valid),
+        .ex_sp_op      (ex_sp_op),
+        .ex_thread     (ex_thread),
+        .ex_instr      (ex_instr),
+        .ex_rs1_data   (ex_rs1_data),
+        .eng_busy      (eng_busy),
+        .eng_data_out  (eng_data_out),
+        .eng_clk_out   (eng_clk_out),
+        .rpin_result   (rpin_result),
+        .cfg_fault     (pin_cfg_fault),
+        .pin_fault     (pin_fault),
+        .pe            (pe),
+        .ovr_set       (pin_ovr_set),
+        .pad_out       (pad_out),
+        .pad_oe        (pad_oe),
+        .pin_level     (pin_level),
+        .eng_has_din   (eng_has_din),
+        .eng_has_dout  (eng_has_dout),
+        .eng_has_cin   (eng_has_cin),
+        .eng_has_cout  (eng_has_cout),
+        .eng_din_level (eng_din_level),
+        .eng_cin_level (eng_cin_level),
+        .eng_cin_prev  (eng_cin_prev),
+        .eng_cin_idle  (eng_cin_idle),
+        .eng_dout_idle (eng_dout_idle),
+        .eng_cout_idle (eng_cout_idle),
+        .eng_gate_ok   (eng_gate_ok)
+    );
+
+    // the three engines (no generate: one explicit instance per thread)
+    logic e0_busy, e0_dout, e0_clk, e0_isr_rdy, e0_osr_empty, e0_cfg_fault, e0_launch_fault, e0_ovr;
+    logic e1_busy, e1_dout, e1_clk, e1_isr_rdy, e1_osr_empty, e1_cfg_fault, e1_launch_fault, e1_ovr;
+    logic e2_busy, e2_dout, e2_clk, e2_isr_rdy, e2_osr_empty, e2_cfg_fault, e2_launch_fault, e2_ovr;
+    Word  e0_isr, e1_isr, e2_isr;
+
+    mda_engine #(.THREAD_ID (THREAD_0), .SAMPLE_COMP (SAMPLE_COMP)) u_engine0 (
+        .clk (clk), .rst_n (rst_n),
+        .ex_v (ex_v), .ex_sp_valid (ex_sp_valid), .ex_sp_op (ex_sp_op), .ex_thread (ex_thread), .ex_instr (ex_instr),
+        .ex_rs1_data (ex_rs1_data), .push_data (push_data),
+        .has_din (eng_has_din[0]), .has_dout (eng_has_dout[0]), .has_cin (eng_has_cin[0]), .has_cout (eng_has_cout[0]),
+        .din_level (eng_din_level[0]), .cin_level (eng_cin_level[0]), .cin_prev (eng_cin_prev[0]), .cin_idle (eng_cin_idle[0]),
+        .dout_idle (eng_dout_idle[0]), .cout_idle (eng_cout_idle[0]), .gate_ok (eng_gate_ok[0]),
+        .busy (e0_busy), .data_out (e0_dout), .clk_out (e0_clk), .isr (e0_isr), .isr_rdy (e0_isr_rdy), .osr_empty (e0_osr_empty),
+        .cfg_fault (e0_cfg_fault), .launch_fault (e0_launch_fault), .ovr_set (e0_ovr)
+    );
+    mda_engine #(.THREAD_ID (THREAD_1), .SAMPLE_COMP (SAMPLE_COMP)) u_engine1 (
+        .clk (clk), .rst_n (rst_n),
+        .ex_v (ex_v), .ex_sp_valid (ex_sp_valid), .ex_sp_op (ex_sp_op), .ex_thread (ex_thread), .ex_instr (ex_instr),
+        .ex_rs1_data (ex_rs1_data), .push_data (push_data),
+        .has_din (eng_has_din[1]), .has_dout (eng_has_dout[1]), .has_cin (eng_has_cin[1]), .has_cout (eng_has_cout[1]),
+        .din_level (eng_din_level[1]), .cin_level (eng_cin_level[1]), .cin_prev (eng_cin_prev[1]), .cin_idle (eng_cin_idle[1]),
+        .dout_idle (eng_dout_idle[1]), .cout_idle (eng_cout_idle[1]), .gate_ok (eng_gate_ok[1]),
+        .busy (e1_busy), .data_out (e1_dout), .clk_out (e1_clk), .isr (e1_isr), .isr_rdy (e1_isr_rdy), .osr_empty (e1_osr_empty),
+        .cfg_fault (e1_cfg_fault), .launch_fault (e1_launch_fault), .ovr_set (e1_ovr)
+    );
+    mda_engine #(.THREAD_ID (THREAD_2), .SAMPLE_COMP (SAMPLE_COMP)) u_engine2 (
+        .clk (clk), .rst_n (rst_n),
+        .ex_v (ex_v), .ex_sp_valid (ex_sp_valid), .ex_sp_op (ex_sp_op), .ex_thread (ex_thread), .ex_instr (ex_instr),
+        .ex_rs1_data (ex_rs1_data), .push_data (push_data),
+        .has_din (eng_has_din[2]), .has_dout (eng_has_dout[2]), .has_cin (eng_has_cin[2]), .has_cout (eng_has_cout[2]),
+        .din_level (eng_din_level[2]), .cin_level (eng_cin_level[2]), .cin_prev (eng_cin_prev[2]), .cin_idle (eng_cin_idle[2]),
+        .dout_idle (eng_dout_idle[2]), .cout_idle (eng_cout_idle[2]), .gate_ok (eng_gate_ok[2]),
+        .busy (e2_busy), .data_out (e2_dout), .clk_out (e2_clk), .isr (e2_isr), .isr_rdy (e2_isr_rdy), .osr_empty (e2_osr_empty),
+        .cfg_fault (e2_cfg_fault), .launch_fault (e2_launch_fault), .ovr_set (e2_ovr)
+    );
+
+    assign eng_busy         = {e2_busy, e1_busy, e0_busy};
+    assign eng_data_out     = {e2_dout, e1_dout, e0_dout};
+    assign eng_clk_out      = {e2_clk, e1_clk, e0_clk};
+    assign isr_rdy          = {e2_isr_rdy, e1_isr_rdy, e0_isr_rdy};
+    assign osr_empty        = {e2_osr_empty, e1_osr_empty, e0_osr_empty};
+    assign eng_ovr_set      = {e2_ovr, e1_ovr, e0_ovr};
+    assign eng_cfg_fault    = e0_cfg_fault | e1_cfg_fault | e2_cfg_fault;           // only the engine of the thread in EX can fault
+    assign eng_launch_fault = e0_launch_fault | e1_launch_fault | e2_launch_fault;
+
+    // ISR of the thread in EX, for pull
+    always_comb begin
+        case (ex_thread)
+            THREAD_1: isr_ex = e1_isr;
+            THREAD_2: isr_ex = e2_isr;
+            default:  isr_ex = e0_isr;
+        endcase
+    end
+
+    mda_events u_events (
+        .clk          (clk),
+        .rst_n        (rst_n),
+        .ex_v         (ex_v),
+        .ex_sp_valid  (ex_sp_valid),
+        .ex_sp_op     (ex_sp_op),
+        .ex_thread    (ex_thread),
+        .ex_instr     (ex_instr),
+        .ex_rs1_data  (ex_rs1_data),
+        .view0        (flags_view0),
+        .view1        (flags_view1),
+        .view2        (flags_view2),
+        .sleep_mask   (sleep_mask),
+        .u_msg_n      (u_msg_n),
+        .f_msg_n      (f_msg_n),
+        .u_msg_p      (u_msg_p),
+        .f_msg_p      (f_msg_p),
+        .u_tmr        (u_tmr),
+        .f_tmr        (f_tmr),
+        .ovr_set      (evt_ovr_set),
+        .ack_err      (ack_err),
+        .ack_ovr      (ack_ovr),
+        .cfg_fault    (evt_cfg_fault),
+        .waitev_fault (waitev_fault)
+    );
+    // ------------------------------------------------------------------------
 
     // trace
     assign tr_valid     = ex_v;

@@ -76,6 +76,16 @@ module mda_flags (
         end
     end
     
-    assign flags_out = flag_reg;
+    // STAGE B: ISR_RDY, OSR_EMPTY and PE come straight from their sources, which are registers already (the engine state and
+    // the registered PE of mda_pins), so the thread sees them in the cycle they change instead of one cycle later. The
+    // copies in flag_reg are left in place for the trace and are unused otherwise.
+    // ------------------------------------------------------------------------
+    always_comb begin
+        flags_out = flag_reg;
+        flags_out[FLAG_ISR_RDY]   = f_isr_rdy;
+        flags_out[FLAG_OSR_EMPTY] = f_osr_empty;
+        flags_out[FLAG_PE]        = f_pe;
+    end
+    // ------------------------------------------------------------------------
 
 endmodule

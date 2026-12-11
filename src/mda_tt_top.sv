@@ -1,12 +1,12 @@
 import mda_pkg::*;
 
-// Tiny Tapeout wrapper, Stage A harness: reset synchronizer, an automatic go after reset, and an 8-bit trace hash on uo_out that keeps the core alive.
-// The module name must match top_module in info.yaml. Programs run from whatever the memories hold until the hardware loader exists (Stage B).
+// Tiny Tapeout wrapper: reset synchronizer, the firmware loader, and the 24 pins mapped onto the ui, uo and uio groups.
+// The module name must match top_module in info.yaml.
+// STAGE B: the Stage A harness (automatic go after reset, trace hash on uo_out) is replaced by the SPI-slave loader and the
+// real pins. Pins #0-#7 are ui_in, #8-#15 are uo_out, #16-#23 are uio. While the loader is active, pin #8 carries its error level.
 // ------------------------------------------------------------------------------
-// STAGE B: HAS_STAGE_B is forwarded to mda_top. The pin front end, the SPI-slave loader and moving the trace hash off
-// pins #8-15 are not done here yet; they replace this harness's fixed go pulse and static pad drive in a later pass.
 module tt_um_mda #(
-    parameter HAS_STAGE_B = 0
+    parameter HAS_STAGE_B = 1
 ) (
 // ------------------------------------------------------------------------------
     input  wire [7:0] ui_in,
@@ -27,14 +27,35 @@ module tt_um_mda #(
         .q   (rst_n_sync)
     );
 
-    // go: one pulse in the first cycle after reset is released
-    logic rst_q;
-    logic go;
-    always_ff @(posedge clk or negedge rst_n_sync) begin
-        if (!rst_n_sync) rst_q <= 1'b0;
-        else             rst_q <= 1'b1;
-    end
-    assign go = rst_n_sync & ~rst_q;
+    // STAGE B: the loader replaces the automatic go pulse. It drives the entry points and the memory write ports of mda_top.
+    // ------------------------------------------------------------------------------
+    logic [NUM_PINS-1:0] pad_in, pad_out, pad_oe, pin_level;
+    logic                ld_active, ld_error, ld_go, ld_imem_we, ld_dmem_we;
+    PcAddr               ld_entry0, ld_entry1, ld_entry2, ld_imem_addr;
+    Instruction          ld_imem_data;
+    DmemWordAddr         ld_dmem_addr;
+    Word                 ld_dmem_data;
+
+    mda_loader u_loader (
+        .clk       (clk),
+        .rst_n     (rst_n_sync),
+        .sclk      (pin_level[LDR_PIN_CLK]),
+        .mosi      (pin_level[LDR_PIN_DATA]),
+        .cs_n      (pin_level[LDR_PIN_EN]),
+        .active    (ld_active),
+        .error     (ld_error),
+        .go        (ld_go),
+        .entry_pc0 (ld_entry0),
+        .entry_pc1 (ld_entry1),
+        .entry_pc2 (ld_entry2),
+        .imem_we   (ld_imem_we),
+        .imem_addr (ld_imem_addr),
+        .imem_data (ld_imem_data),
+        .dmem_we   (ld_dmem_we),
+        .dmem_addr (ld_dmem_addr),
+        .dmem_data (ld_dmem_data)
+    );
+    // ------------------------------------------------------------------------------
 
     logic         tr_valid, tr_rd_we, tr_zn_we, tr_z, tr_n, tr_c_we, tr_c, tr_taken, tr_fault, tr_ld_valid;
     Thread        tr_thread, tr_ld_thread;
@@ -50,16 +71,23 @@ module tt_um_mda #(
     ) u_top (
         .clk            (clk),
         .rst_n          (rst_n_sync),
-        .go             (go),
-        .entry_pc0      ({IMEM_ADDR_WIDTH{1'b0}}),
-        .entry_pc1      ({IMEM_ADDR_WIDTH{1'b0}}),
-        .entry_pc2      ({IMEM_ADDR_WIDTH{1'b0}}),
-        .imem_ld_we     (1'b0),
-        .imem_ld_addr   ({IMEM_ADDR_WIDTH{1'b0}}),
-        .imem_ld_data   ({INSTR_WIDTH{1'b0}}),
-        .dmem_ld_we     (1'b0),
-        .dmem_ld_addr   ({DMEM_ADDR_WIDTH{1'b0}}),
-        .dmem_ld_data   ({DATA_WIDTH{1'b0}}),
+        // STAGE B: go, the entry points and the memory writes come from the loader (they were tied off in Stage A)
+        // ------------------------------------------------------------------------------
+        .go             (ld_go),
+        .entry_pc0      (ld_entry0),
+        .entry_pc1      (ld_entry1),
+        .entry_pc2      (ld_entry2),
+        .imem_ld_we     (ld_imem_we),
+        .imem_ld_addr   (ld_imem_addr),
+        .imem_ld_data   (ld_imem_data),
+        .dmem_ld_we     (ld_dmem_we),
+        .dmem_ld_addr   (ld_dmem_addr),
+        .dmem_ld_data   (ld_dmem_data),
+        .pad_in         (pad_in),
+        .pad_out        (pad_out),
+        .pad_oe         (pad_oe),
+        .pin_level      (pin_level),
+        // ------------------------------------------------------------------------------
         .tr_valid       (tr_valid),
         .tr_thread      (tr_thread),
         .tr_pc          (tr_pc),
@@ -83,27 +111,16 @@ module tt_um_mda #(
         .tr_ld_data     (tr_ld_data)
     );
 
-    // trace hash: folds every register write, load return, jump and fault into 8 bits
-    logic [7:0] hash;
-    logic [7:0] fold_ex, fold_ld;
-    assign fold_ex = tr_wdata[7:0] ^ tr_wdata[15:8] ^ tr_wdata[23:16] ^ tr_wdata[31:24];
-    assign fold_ld = tr_ld_data[7:0] ^ tr_ld_data[15:8] ^ tr_ld_data[23:16] ^ tr_ld_data[31:24];
+    // STAGE B: pin mapping (replaces the trace hash). The uo pads cannot be read, so their inputs are 0. The trace outputs
+    // are no longer used on the chip and are removed by synthesis.
+    // ------------------------------------------------------------------------------
+    assign pad_in  = {uio_in, 8'h00, ui_in};
+    assign uo_out  = {pad_out[PIN_UO_HI:PIN_UO_LO+1], ld_active ? ld_error : pad_out[LDR_PIN_ERR]};
+    assign uio_out = pad_out[PIN_UIO_HI:PIN_UIO_LO];
+    assign uio_oe  = pad_oe[PIN_UIO_HI:PIN_UIO_LO];
+    // ------------------------------------------------------------------------------
 
-    always_ff @(posedge clk or negedge rst_n_sync) begin
-        if (!rst_n_sync) hash <= 8'd0;
-        else             hash <= 
-        {hash[6:0], hash[7]}
-            ^ ((tr_valid & tr_rd_we) ? fold_ex : 8'd0)
-            ^ (tr_ld_valid ? fold_ld : 8'd0)
-            ^ {6'd0, tr_taken, tr_fault}
-            ^ (tr_valid ? tr_pc[7:0] : 8'd0);
-    end
-
-    assign uo_out  = hash;
-    assign uio_out = 8'd0;
-    assign uio_oe  = 8'd0;
-
-    // inputs not used in Stage A
-    wire _unused = &{ena, ui_in, uio_in, 1'b0};
+    // inputs not used
+    wire _unused = &{ena, 1'b0};
 
 endmodule

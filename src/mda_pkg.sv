@@ -171,11 +171,20 @@ package mda_pkg;
     localparam int PIN_UO_LO  = 8,  PIN_UO_HI  = 15;        // uo:  output only, drives 0 while its source is off
     localparam int PIN_UIO_LO = 16, PIN_UIO_HI = 23;        // uio: bidirectional
 
-    // Watcher modes. Encoding 011 is reserved; a cfg using it is a bad cfg.
+    // STAGE B: masks of the three pin groups, bit n is pin n (used for the capability checks of cfg and rpin)
+    // ------------------------------------------------------------------------
+    localparam logic [NUM_PINS-1:0] PIN_MASK_UI  = 24'h0000FF;
+    localparam logic [NUM_PINS-1:0] PIN_MASK_UO  = 24'h00FF00;
+    localparam logic [NUM_PINS-1:0] PIN_MASK_UIO = 24'hFF0000;
+    // ------------------------------------------------------------------------
+
+    // STAGE B: encoding 011 is the qualified edge (decision N22), it is no longer reserved
+    // Watcher modes.
     typedef logic [2:0] WatchMode;
     localparam WatchMode WATCH_OFF  = 3'd0;
     localparam WatchMode WATCH_LOW  = 3'd1;                 // live level
     localparam WatchMode WATCH_HIGH = 3'd2;                 // live level
+    localparam WatchMode WATCH_QEDGE = 3'd3;                // STAGE B: sticky, either edge while the owner's clock-in pin is high
     localparam WatchMode WATCH_OFF2 = 3'd4;                 // second encoding of OFF
     localparam WatchMode WATCH_POS  = 3'd5;                 // sticky, rising edge
     localparam WatchMode WATCH_NEG  = 3'd6;                 // sticky, falling edge
@@ -218,6 +227,14 @@ package mda_pkg;
     localparam int ENGCTL_NRZI      = 5;                    // NRZI coding. Position TENTATIVE
     localparam int ENGCTL_STUFF     = 6;                    // bit stuffing, built only if tier C is confirmed. Position TENTATIVE
 
+    // STAGE B: shift engine pacing, chosen at launch from the pin roles of the owning thread
+    // ------------------------------------------------------------------------
+    typedef logic [1:0] EngMode;
+    localparam EngMode ENG_MODE_DIVIDER   = 2'd0;           // no clock pin: one bit every DIV cycles (UART)
+    localparam EngMode ENG_MODE_CLOCK_OUT = 2'd1;           // an engine clock output pin: DIV is the half period (SPI master)
+    localparam EngMode ENG_MODE_SLAVE     = 2'd2;           // a clock-in pin: paced by its edges (SPI slave)
+    // ------------------------------------------------------------------------
+
     // Hardware loader. All values are provisional.
     localparam logic [15:0] LDR_CMD_WRITE_I = 16'hA55A;
     localparam logic [15:0] LDR_CMD_WRITE_D = 16'h5AA5;
@@ -231,7 +248,7 @@ package mda_pkg;
     // Build-variant defaults. Top-level modules expose these as parameters so
     // that a build can override them without editing this package.
     localparam int SAMPLE_COMP_DEFAULT = 2;                 // 0 or 2: delay of engine sample strobes, in cycles (decision N15: 2, divider-paced modes only)
-    localparam int PIN_INVERT_DEFAULT  = 0;                 // 1: per-pin output-invert stage
+    localparam int PIN_INVERT_DEFAULT  = 1;                 // 1: per-pin output-invert stage. STAGE B: on, decision N26 was approved
     localparam int ENG_GAPLESS_DEFAULT = 0;                 // 1: shadow ISR/OSR and continuous-run mode
 
 endpackage

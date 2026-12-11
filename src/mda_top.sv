@@ -1,11 +1,11 @@
 import mda_pkg::*;
 
 // MDA top: the core with its instruction and data memories, and the loader write ports (used by the testbench, later by the hardware loader).
+// STAGE B: HAS_STAGE_B is forwarded to mda_core (and from there to mda_ex/mda_wb), default 1 now that the Stage B units exist.
+// The pads pass through to the core, and the synchronized pin levels come back out for the firmware loader.
 // ------------------------------------------------------------------------------
-// STAGE B: HAS_STAGE_B is forwarded to mda_core (and from there to mda_ex/mda_wb). Pin ports are not added yet; they
-// arrive with the pin front end, in a later pass.
 module mda_top #(
-    parameter HAS_STAGE_B = 0
+    parameter HAS_STAGE_B = 1
 ) (
 // ------------------------------------------------------------------------------
     // clock and reset
@@ -23,7 +23,15 @@ module mda_top #(
     input  logic         dmem_ld_we,
     input  DmemWordAddr  dmem_ld_addr,
     input  Word          dmem_ld_data,
-    // OUTPUTS: trace, passed through from the core
+    input  logic [NUM_PINS-1:0] pad_in,     // STAGE B: pad levels, pin n at bit n
+    // OUTPUTS:
+    // STAGE B: pads, passed through from the core
+    // ------------------------------------------------------------------------
+    output logic [NUM_PINS-1:0] pad_out,
+    output logic [NUM_PINS-1:0] pad_oe,
+    output logic [NUM_PINS-1:0] pin_level,  // synchronized pin levels (for the firmware loader)
+    // ------------------------------------------------------------------------
+    // trace, passed through from the core
     output logic         tr_valid,
     output Thread        tr_thread,
     output PcAddr        tr_pc,
@@ -66,6 +74,10 @@ module mda_top #(
         .entry_pc2      (entry_pc2),
         .imem_data      (imem_data),
         .dm_rdata       (dm_rdata),
+        .pad_in         (pad_in),       // STAGE B
+        .pad_out        (pad_out),      // STAGE B
+        .pad_oe         (pad_oe),       // STAGE B
+        .pin_level      (pin_level),    // STAGE B
         .imem_en        (imem_en),
         .imem_addr      (imem_addr),
         .dm_en          (dm_en),

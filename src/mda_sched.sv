@@ -7,9 +7,9 @@ module mda_sched (
     input  logic     rst_n,
     // INPUTS:
     input  logic     run,          // threads released (the counter is held at thread 0 while low)
-    // ----------------------------------------------------------------------
     // STAGE B: a sleeping thread (dl/dlrg/waitev) keeps its round-robin slot (the strict rotation never skips a thread),
-    // but issues no real instruction while it waits. mda_core ties this to 0 until the timing/wait unit exists.
+    // but issues no real instruction while it waits. Driven by mda_events.
+    // ----------------------------------------------------------------------
     input  ThreadSel sleep_mask,  // bit n: thread n is asleep this cycle
     // ----------------------------------------------------------------------
     // OUTPUTS:

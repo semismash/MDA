@@ -263,7 +263,7 @@ def joz_program():
     return '.mda\n.text\n' + t0 + t1 + t2
 
 # ------------------------------------------------------------------ run the RTL
-IDLE = dict(rst_n=1, go=0, entry_pc0=0, entry_pc1=0, entry_pc2=0, imem_ld_we=0, imem_ld_addr=0, imem_ld_data=0, dmem_ld_we=0, dmem_ld_addr=0, dmem_ld_data=0)
+IDLE = dict(rst_n=1, go=0, entry_pc0=0, entry_pc1=0, entry_pc2=0, imem_ld_we=0, imem_ld_addr=0, imem_ld_data=0, dmem_ld_we=0, dmem_ld_addr=0, dmem_ld_data=0, pad_in=0)
 def run_rtl(src, cycles, defs=None, seed=1):
     defs = defs or load_defs(); prog = assemble(src); words = encode_prog(prog)
     fl = elaborate(defs, 'mda_top', C, T); sim = Sim(fl, random.Random(seed))

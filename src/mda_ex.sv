@@ -2,11 +2,11 @@ import mda_pkg::*;
 import mda_isa_pkg::*;
 
 // EX stage: ALU, jump control, load/store, fault collection, write-back and the three per-thread flag registers. Only the thread in EX is active.
-// ------------------------------------------------------------------------------
 // STAGE B: HAS_STAGE_B is forwarded to mda_wb, which masks the Stage B register write while it is 0 (Stage A behavior).
-// Default stays 0 until the shift-engine/pin/timer units exist and sp_result carries a real value.
+// The Stage B units exist now, so the default is 1.
+// ------------------------------------------------------------------------------
 module mda_ex #(
-    parameter HAS_STAGE_B = 0
+    parameter HAS_STAGE_B = 1
 ) (
 // ------------------------------------------------------------------------------
     // clock and reset
@@ -33,14 +33,14 @@ module mda_ex #(
     input  MemOp        ex_mem_op,
     input  logic        ex_mem_byte,
     input  logic        ex_sp_valid,
+    input  SpOp         ex_sp_op,       // STAGE B: which Stage B instruction (pull and push borrow the ALU shifter)
     // from mda_fetch and the data memory
     input  PcAddr       ex_pc,          // PC of the thread in EX
     input  Word         dm_rdata,       // data memory read data
+    // STAGE B: inputs from the Stage B units (mda_pins, mda_engine, mda_events)
     // ------------------------------------------------------------------------
-    // STAGE B: inputs from the units that do not exist yet. mda_core ties these off (sp_result to 0, the fault
-    // strobes to 0, isr_rdy/the doorbells/pe/tmr to 0, osr_empty to all-ones) so Stage A behavior is unchanged
-    // until the real pin, engine, timer and doorbell logic is wired in.
-    input  Word         sp_result,       // write-back result of pull/rpin, selected into w_ex_data by RES_SP
+    input  Word         sp_isr,          // ISR of the thread in EX, shifted by the ALU for pull
+    input  Word         rpin_result,     // result of rpin
     input  logic        sp_fault_cfg,    // bad cfg (cause 010)
     input  logic        sp_fault_pin,    // bad rpin/wpin pin access (cause 011)
     input  logic        sp_fault_engine, // bad engine launch (cause 100)
@@ -54,6 +54,9 @@ module mda_ex #(
     input  ThreadSel    sb_pe,           // pin event (LIVE), one bit per thread
     input  ThreadSel    sb_u_tmr,        // TMR complete update strobe, one bit per thread
     input  ThreadSel    sb_f_tmr,        // TMR complete value, one bit per thread
+    input  ThreadSel    sb_ovr_set,      // OVR set by a Stage B unit (lost pin event, push/inp overrun, doorbell overrun), per thread
+    input  logic        sb_ack_err,      // flg: clear ERR and its cause in the thread in EX
+    input  logic        sb_ack_ovr,      // flg: clear OVR in the thread in EX
     // ------------------------------------------------------------------------
     // OUTPUTS:
     // to mda_fetch
@@ -76,6 +79,13 @@ module mda_ex #(
     output Thread       w_ld_thread,
     output RegAddr      w_ld_addr,
     output Word         w_ld_data,
+    // STAGE B: to the Stage B units
+    // ------------------------------------------------------------------------
+    output Word         sp_push_data,   // rs1 shifted by the push amount, for the OSR
+    output Flags        flags_view0,    // flags of each thread as seen in this cycle (waitev, doorbell overrun)
+    output Flags        flags_view1,
+    output Flags        flags_view2,
+    // ------------------------------------------------------------------------
     // trace
     output Flags        tr_flags,       // flags of the thread in EX, as seen by this instruction
     output logic        tr_zn_we,       // this instruction updates Z and N
@@ -93,13 +103,42 @@ module mda_ex #(
     Word  alu_result;
     logic alu_zero, alu_neg, alu_carry, alu_carry_upd;
 
+    // STAGE B: pull and push use the ALU shifter: pull shifts the ISR right, push shifts rs1 left (for the OSR). The shift
+    // amount is the 5-bit field of the instruction. The decoder leaves both as forwarded zero immediates without flag updates.
+    // ------------------------------------------------------------------------
+    logic sp_pull_op, sp_push_op;
+    Word  alu_rs1, alu_imm;
+    AluOp alu_op_eff;
+    logic alu_use_imm, alu_fwd_imm;
+    assign sp_pull_op = ex_sp_valid & (ex_sp_op == SP_PULL);
+    assign sp_push_op = ex_sp_valid & (ex_sp_op == SP_PUSH);
+    always_comb begin
+        alu_rs1     = ex_rs1_data;
+        alu_imm     = ex_imm;
+        alu_op_eff  = ex_alu_op;
+        alu_use_imm = ex_use_imm;
+        alu_fwd_imm = ex_fwd_imm;
+        if (sp_pull_op) begin
+            alu_rs1     = sp_isr;
+            alu_imm     = {{(DATA_WIDTH-5){1'b0}}, ex_instr[9:5]};
+            alu_op_eff  = ALU_SHR;
+            alu_use_imm = 1'b1;
+            alu_fwd_imm = 1'b0;
+        end else if (sp_push_op) begin
+            alu_imm     = {{(DATA_WIDTH-5){1'b0}}, ex_instr[13], ex_instr[9:6]};
+            alu_op_eff  = ALU_SHL;
+            alu_use_imm = 1'b1;
+            alu_fwd_imm = 1'b0;
+        end
+    end
+    // ------------------------------------------------------------------------
     mda_alu u_alu (
-        .alu_op        (ex_alu_op),
-        .rs1_data      (ex_rs1_data),
+        .alu_op        (alu_op_eff),        // STAGE B: was ex_alu_op
+        .rs1_data      (alu_rs1),           // STAGE B: was ex_rs1_data
         .rs2_data      (ex_rs2_data),
-        .use_imm       (ex_use_imm),
-        .imm           (ex_imm),
-        .fwd_imm       (ex_fwd_imm),
+        .use_imm       (alu_use_imm),       // STAGE B: was ex_use_imm
+        .imm           (alu_imm),           // STAGE B: was ex_imm
+        .fwd_imm       (alu_fwd_imm),       // STAGE B: was ex_fwd_imm
         .result        (alu_result),
         .alu_zero      (alu_zero),
         .alu_neg       (alu_neg),
@@ -186,7 +225,7 @@ module mda_ex #(
 
     // write-back
     mda_wb #(
-        .HAS_STAGE_B (HAS_STAGE_B)     // STAGE B: forwarded from this module's own parameter, default 0
+        .HAS_STAGE_B (HAS_STAGE_B)     // STAGE B: forwarded from this module's own parameter
     ) u_wb (
         .ex_v        (ex_v),
         .ex_thread   (ex_thread),
@@ -196,7 +235,7 @@ module mda_ex #(
         .res_sel     (ex_res_sel),
         .alu_result  (alu_result),
         .link        (link),
-        .sp_result   (sp_result),     // STAGE B: was tied to 32'd0; now the real write-back result of pull/rpin
+        .sp_result   (sp_pull_op ? alu_result : rpin_result),     // STAGE B: was tied to 32'd0; the shifted ISR for pull, else rpin
         .ld_valid    (ld_valid),
         .ld_rd       (ld_rd),
         .ld_thread   (ld_thread),
@@ -230,8 +269,8 @@ module mda_ex #(
         .f_alu_neg   (alu_neg),
         .f_alu_carry (alu_carry),
         .u_alu_carry (u_carry_ex & sel0),
-        .u_err       (u_err & sel0),
-        .f_err       (f_err),
+        .u_err       ((u_err | sb_ack_err) & sel0),     // STAGE B: flg acknowledges ERR (was u_err & sel0)
+        .f_err       (u_err),                          // STAGE B: 1 for a fault, 0 for an acknowledge (was f_err, always 1)
         .f_errc      (f_errc),
         // STAGE B: thread 0's bit of each per-thread engine/doorbell/pin/timer signal (was tied to the Stage A defaults)
         .f_isr_rdy   (sb_isr_rdy[0]),
@@ -241,8 +280,8 @@ module mda_ex #(
         .u_msg_p     (sb_u_msg_p[0]),
         .f_msg_p     (sb_f_msg_p[0]),
         .f_pe        (sb_pe[0]),
-        .u_ovr       (u_ovr & sel0),
-        .f_ovr       (f_ovr),
+        .u_ovr       (((u_ovr | sb_ack_ovr) & sel0) | sb_ovr_set[0]),     // STAGE B: Stage B overruns set, flg clears (was u_ovr & sel0)
+        .f_ovr       ((u_ovr & sel0) | sb_ovr_set[0]),                     // STAGE B: a set wins over the acknowledge (was f_ovr)
         .u_tmr       (sb_u_tmr[0]),
         .f_tmr       (sb_f_tmr[0]),
         .flags_out   (flags0)
@@ -256,8 +295,8 @@ module mda_ex #(
         .f_alu_neg   (alu_neg),
         .f_alu_carry (alu_carry),
         .u_alu_carry (u_carry_ex & sel1),
-        .u_err       (u_err & sel1),
-        .f_err       (f_err),
+        .u_err       ((u_err | sb_ack_err) & sel1),     // STAGE B: flg acknowledges ERR (was u_err & sel1)
+        .f_err       (u_err),                          // STAGE B: 1 for a fault, 0 for an acknowledge (was f_err, always 1)
         .f_errc      (f_errc),
         // STAGE B: thread 1's bit of each per-thread engine/doorbell/pin/timer signal (was tied to the Stage A defaults)
         .f_isr_rdy   (sb_isr_rdy[1]),
@@ -267,8 +306,8 @@ module mda_ex #(
         .u_msg_p     (sb_u_msg_p[1]),
         .f_msg_p     (sb_f_msg_p[1]),
         .f_pe        (sb_pe[1]),
-        .u_ovr       (u_ovr & sel1),
-        .f_ovr       (f_ovr),
+        .u_ovr       (((u_ovr | sb_ack_ovr) & sel1) | sb_ovr_set[1]),     // STAGE B: Stage B overruns set, flg clears (was u_ovr & sel1)
+        .f_ovr       ((u_ovr & sel1) | sb_ovr_set[1]),                     // STAGE B: a set wins over the acknowledge (was f_ovr)
         .u_tmr       (sb_u_tmr[1]),
         .f_tmr       (sb_f_tmr[1]),
         .flags_out   (flags1)
@@ -282,8 +321,8 @@ module mda_ex #(
         .f_alu_neg   (alu_neg),
         .f_alu_carry (alu_carry),
         .u_alu_carry (u_carry_ex & sel2),
-        .u_err       (u_err & sel2),
-        .f_err       (f_err),
+        .u_err       ((u_err | sb_ack_err) & sel2),     // STAGE B: flg acknowledges ERR (was u_err & sel2)
+        .f_err       (u_err),                          // STAGE B: 1 for a fault, 0 for an acknowledge (was f_err, always 1)
         .f_errc      (f_errc),
         // STAGE B: thread 2's bit of each per-thread engine/doorbell/pin/timer signal (was tied to the Stage A defaults)
         .f_isr_rdy   (sb_isr_rdy[2]),
@@ -293,8 +332,8 @@ module mda_ex #(
         .u_msg_p     (sb_u_msg_p[2]),
         .f_msg_p     (sb_f_msg_p[2]),
         .f_pe        (sb_pe[2]),
-        .u_ovr       (u_ovr & sel2),
-        .f_ovr       (f_ovr),
+        .u_ovr       (((u_ovr | sb_ack_ovr) & sel2) | sb_ovr_set[2]),     // STAGE B: Stage B overruns set, flg clears (was u_ovr & sel2)
+        .f_ovr       ((u_ovr & sel2) | sb_ovr_set[2]),                     // STAGE B: a set wins over the acknowledge (was f_ovr)
         .u_tmr       (sb_u_tmr[2]),
         .f_tmr       (sb_f_tmr[2]),
         .flags_out   (flags2)
@@ -310,13 +349,20 @@ module mda_ex #(
     end
 
     assign tr_flags       = flags_ex;
+    // STAGE B: flag views of the three threads (for mda_events), and the shifted rs1 of push (for the OSR)
+    // ------------------------------------------------------------------------
+    assign flags_view0    = flags0;
+    assign flags_view1    = flags1;
+    assign flags_view2    = flags2;
+    assign sp_push_data   = alu_result;
+    // ------------------------------------------------------------------------
     assign tr_zn_we       = u_alu_ex;
     assign tr_z           = alu_zero;
     assign tr_n           = alu_neg;
     assign tr_c_we        = u_carry_ex;
     assign tr_c           = alu_carry;
     assign tr_taken       = taken;
-    // STAGE B: added the four new fault sources (sp_fault_cfg/pin/engine/waitev, all 1'b0 until mda_core wires in the real units)
+    // STAGE B: added the four new fault sources (sp_fault_cfg/pin/engine/waitev)
     assign tr_fault       = ex_v & (lsu_fault | ex_illegal | sp_fault_cfg | sp_fault_pin | sp_fault_engine | sp_fault_waitev);
     assign tr_fault_cause = f_errc;
     assign tr_mem_addr    = alu_result;

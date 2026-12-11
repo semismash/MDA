@@ -24,6 +24,10 @@ src/mda_wb.sv
 src/mda_sched.sv
 src/mda_id_ex.sv
 src/mda_ex.sv
+src/mda_pins.sv
+src/mda_engine.sv
+src/mda_events.sv
+src/mda_loader.sv
 src/mda_core.sv
 src/mda_top.sv
 src/mda_tt_top.sv

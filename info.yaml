@@ -25,34 +25,34 @@ project:
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
 pinout:
   # Inputs
-  ui[0]: "unused"
-  ui[1]: "unused"
-  ui[2]: "unused"
-  ui[3]: "unused"
-  ui[4]: "unused"
-  ui[5]: "unused"
-  ui[6]: "unused"
-  ui[7]: "unused"
+  ui[0]: "pin 0 / loader SCLK"
+  ui[1]: "pin 1 / loader MOSI"
+  ui[2]: "pin 2 / loader CS_N"
+  ui[3]: "pin 3"
+  ui[4]: "pin 4"
+  ui[5]: "pin 5"
+  ui[6]: "pin 6"
+  ui[7]: "pin 7"
  
   # Outputs
-  uo[0]: "trace_hash0"
-  uo[1]: "trace_hash1"
-  uo[2]: "trace_hash2"
-  uo[3]: "trace_hash3"
-  uo[4]: "trace_hash4"
-  uo[5]: "trace_hash5"
-  uo[6]: "trace_hash6"
-  uo[7]: "trace_hash7"
+  uo[0]: "pin 8 / loader error"
+  uo[1]: "pin 9"
+  uo[2]: "pin 10"
+  uo[3]: "pin 11"
+  uo[4]: "pin 12"
+  uo[5]: "pin 13"
+  uo[6]: "pin 14"
+  uo[7]: "pin 15"
  
   # Bidirectional pins
-  uio[0]: "unused"
-  uio[1]: "unused"
-  uio[2]: "unused"
-  uio[3]: "unused"
-  uio[4]: "unused"
-  uio[5]: "unused"
-  uio[6]: "unused"
-  uio[7]: "unused"
+  uio[0]: "pin 16"
+  uio[1]: "pin 17"
+  uio[2]: "pin 18"
+  uio[3]: "pin 19"
+  uio[4]: "pin 20"
+  uio[5]: "pin 21"
+  uio[6]: "pin 22"
+  uio[7]: "pin 23"
  
 # Do not change!
 yaml_version: 6
