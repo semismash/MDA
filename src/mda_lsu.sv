@@ -9,7 +9,7 @@ module mda_lsu (
     input  logic         ex_v,          // the EX stage holds a real instruction
     input  MemOp         mem_op,        // none, load, store
     input  logic         mem_byte,      // 1 = byte access, 0 = word access
-    input  Word          addr,          // effective byte address (the ALU result)
+    input  Word          addr,          // effective byte address (rs1 + imm, from the address adder in mda_ex)
     input  Word          store_data,    // rs2 value
     input  RegAddr       rd_addr,       // destination of a load
     input  Thread        ex_thread,     // thread of the instruction in EX

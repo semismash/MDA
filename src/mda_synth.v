@@ -2,7 +2,7 @@
 // sv2v version: sv2v v0.0.13
 // defines: MDA_SRAM_MACRO
 // sources: 30 files from rtl.f
-// sources-sha256: 12a50c9ff401e066ad795f09fc954c848bcc12947f43762155e2131fe55c0b39
+// sources-sha256: c3d048269989fea0f62edde0f0fb035955e43fe3033f805fb7d4a1b29023d8ec
 
 module mda_sync (
 	clk,
@@ -1927,6 +1927,8 @@ module mda_ex (
 			alu_fwd_imm = 1'b0;
 		end
 	end
+	wire [31:0] lsu_addr;
+	assign lsu_addr = ex_rs1_data + ex_imm;
 	mda_alu u_alu(
 		.alu_op(alu_op_eff),
 		.rs1_data(alu_rs1),
@@ -1971,7 +1973,7 @@ module mda_ex (
 		.ex_v(ex_v),
 		.mem_op(ex_mem_op),
 		.mem_byte(ex_mem_byte),
-		.addr(alu_result),
+		.addr(lsu_addr),
 		.store_data(ex_rs2_data),
 		.rd_addr(ex_rd_addr),
 		.ex_thread(ex_thread),

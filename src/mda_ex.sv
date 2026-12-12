@@ -132,6 +132,15 @@ module mda_ex #(
         end
     end
     // ------------------------------------------------------------------------
+
+    // STAGE B: loads and stores get their own address adder (rs1 + imm). They used to take the address from alu_result, which
+    // now sits behind the pull/push operand mux, the op decode and the result mux. That made address -> fault check -> dm_en
+    // the critical path at 60 MHz. Loads and stores are never pull/push, and the decoder always gives them ADD with an
+    // immediate, so the value is the same as alu_result for every memory access.
+    // ------------------------------------------------------------------------
+    Word lsu_addr;
+    assign lsu_addr = ex_rs1_data + ex_imm;
+    // ------------------------------------------------------------------------
     mda_alu u_alu (
         .alu_op        (alu_op_eff),        // STAGE B: was ex_alu_op
         .rs1_data      (alu_rs1),           // STAGE B: was ex_rs1_data
@@ -181,7 +190,7 @@ module mda_ex #(
         .ex_v           (ex_v),
         .mem_op         (ex_mem_op),
         .mem_byte       (ex_mem_byte),
-        .addr           (alu_result),
+        .addr           (lsu_addr),         // STAGE B: was alu_result
         .store_data     (ex_rs2_data),
         .rd_addr        (ex_rd_addr),
         .ex_thread      (ex_thread),
